@@ -8,6 +8,11 @@
 # its image is pushed; the merge job then tags both digests as one multi-arch image.
 # There is no layer cache on purpose: install.sh installs qBittorrent from pacman
 # at build time, so a rebuild has to start clean to pick up newer packages.
+#
+# Each image records the qbittorrent-nox it was built with in the
+# qbittorrent-nox.version label. Once a day the check job compares that label with
+# what the Arch and Arch Linux ARM repos carry now and rebuilds only if they differ.
+# Pushes always build; a manual run builds unless skip_if_current is ticked.
 
 name: publish ghcr image
 
@@ -15,7 +20,15 @@ on:
   push:
     branches:
       - ghcr-build
+  # GitHub only runs schedules from the default branch, so this needs ghcr-build to be it.
+  schedule:
+    - cron: '17 5 * * *'
   workflow_dispatch:
+    inputs:
+      skip_if_current:
+        description: Only rebuild if the Arch repos have a different qBittorrent than the published image
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,8 +47,58 @@ env:
     type=raw,value=latest
 
 jobs:
+  check:
+    name: check for a newer qBittorrent
+    if: github.event_name == 'schedule' || inputs.skip_if_current
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Reads the published image's labels, even if the package is made private.
+      packages: read
+      # Re-enables this workflow; see the last step.
+      actions: write
+    outputs:
+      rebuild: ${{ steps.compare.outputs.rebuild }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compare repo and published versions
+        id: compare
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}:latest
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/check-qbittorrent.sh "$IMAGE"
+
+      # GitHub disables schedules in public repos after 60 days without commits, and
+      # this fork may go months without one. Enabling the already enabled workflow
+      # through the API is the no-commit keepalive that keepalive-workflow uses.
+      - name: Keep the schedule enabled
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          workflow_file=${WORKFLOW_REF%@*}
+          workflow_file=${workflow_file##*/}
+          gh api --method PUT "repos/$REPO/actions/workflows/$workflow_file/enable"
+
   build:
     name: build (${{ matrix.arch }})
+    needs: check
+    # Runs when check was skipped (push, plain manual run) or found a difference.
+    if: ${{ !cancelled() && (needs.check.result == 'skipped' || needs.check.outputs.rebuild == 'true') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -68,8 +131,9 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The push build below takes identical inputs, so it reuses every layer from
-      # this build's cache and the image it pushes is the one tested here.
+      # The push build below takes the same inputs plus one label, which changes only
+      # the image config, so it reuses every layer from this build's cache and the
+      # image it pushes is the one tested here.
       - name: Build image for testing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -112,10 +176,19 @@ jobs:
           sudo cat "$RUNNER_TEMP/smoke/config/supervisord.log" || true
           exit 1
 
+      # The qbittorrent-nox version becomes the image label the check job compares.
       - name: Record package versions
+        id: versions
         env:
           ARCH: ${{ matrix.arch }}
         run: |
+          qbittorrent=$(docker exec smoke pacman -Q qbittorrent-nox)
+          qbittorrent=${qbittorrent#qbittorrent-nox }
+          if [[ -z "$qbittorrent" ]]; then
+            echo "::error::Could not read the installed qbittorrent-nox version"
+            exit 1
+          fi
+          echo "qbittorrent=$qbittorrent" >> "$GITHUB_OUTPUT"
           {
             echo "### $ARCH"
             echo '```'
@@ -137,7 +210,9 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            qbittorrent-nox.version=${{ steps.versions.outputs.qbittorrent }}
           build-args: |
             APPNAME=${{ env.APP_NAME }}
             RELEASETAG=${{ steps.meta.outputs.version }}
@@ -161,6 +236,8 @@ jobs:
   merge:
     name: publish multi-arch tags
     needs: build
+    # Explicit because a skipped check job further up would otherwise skip this one.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
