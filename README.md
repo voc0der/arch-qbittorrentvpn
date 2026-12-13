@@ -117,7 +117,7 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 
 - **One image, built from Arch itself.** The base system binhex shipped as `arch-base` and the VPN layer from `arch-int-vpn` are built here, so no binhex image is involved, including the VPN images binhex removes on 1 March 2027. The build starts from the Arch Linux (amd64) or Arch Linux ARM (arm64) root filesystem tarball.
 - **Signatures checked.** The root filesystem tarball has to be signed by the Arch Linux or Arch Linux ARM release key, and pacman checks every package's signature, which arch-base turned off. dumb-init and boringtun are pinned, and the build no longer downloads binhex's scripts repository.
-- **Smaller.** The image is a single layer, without the compilers, headers and git that arch-base's cleanup left in.
+- **Smaller.** The image is a single layer, without the compilers, headers and git that arch-base's cleanup left in, or the GPU drivers (mesa and LLVM) that Arch's Qt package depends on and qBittorrent never loads.
 - **WireGuard only.** OpenVPN is gone, along with `VPN_OPTIONS`. `VPN_CLIENT` can be left out; any value other than `wireguard` stops the container with an error.
 - **No Privoxy or microsocks.** `ENABLE_PRIVOXY`, `ENABLE_SOCKS`, `SOCKS_USER`, `SOCKS_PASS` and ports 8118/9118 are gone; setting them does nothing.
 - **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
