@@ -128,6 +128,8 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 docker buildx build --build-arg APPNAME=qbittorrentvpn --build-arg RELEASETAG=dev -t arch-qbittorrentvpn:dev .
 ```
 
+To change the image, see [CONTRIBUTING.md](CONTRIBUTING.md): naming, the checks to run, and the security scans every PR goes through.
+
 ## License
 
 [GPL-3.0](LICENSE), as upstream. Based on binhex's work.

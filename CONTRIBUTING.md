@@ -1,0 +1,150 @@
+# Contributing
+
+For what the image does and how to configure it, see [README.md](./README.md).
+
+## Rules
+
+- Keep branches, commits, and PRs focused. Do not mix unrelated local changes into the same PR.
+- Use semantic names by default.
+
+## Naming
+
+- Branches: `fix/<scope>-<summary>`, `feat/<scope>-<summary>`, `refactor/<scope>-<summary>`
+- Commits: `fix(scope): summary`, `feat(scope): summary`, `refactor(scope): summary`
+- PR titles: `fix(scope): summary`, `feat(scope): summary`, `refactor(scope): summary`
+
+Scopes in use: `build` (the Dockerfile and `build/`), `scripts` (`run/`), `config`
+(`config/`), `ci` (`.github/`), `deps` and `docs`. Renovate names its own branches and PRs.
+
+## Before Opening a PR
+
+- Run ShellCheck when a script changes:
+
+  ```bash
+  image="$(sed -n 's/^ *SHELLCHECK_IMAGE: //p' .github/workflows/shellcheck.yml)"
+  git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$image" --severity=warning
+  ```
+
+- Build the image and start it when anything that goes into it changes:
+
+  ```bash
+  docker buildx build --load --build-arg APPNAME=qbittorrentvpn --build-arg RELEASETAG=dev -t arch-qbittorrentvpn:dev .
+  mkdir -p /tmp/qbt/config
+  docker run --rm --privileged -e VPN_ENABLED=no -v /tmp/qbt/config:/config -p 127.0.0.1:8080:8080 arch-qbittorrentvpn:dev
+  ```
+
+  The WebUI should answer on <http://127.0.0.1:8080> within a few seconds. A PR that changes
+  the image runs this check, and a second one with `ENABLE_QBITTORRENT=no`, on both
+  architectures (see [publish-ghcr.yml](.github/workflows/publish-ghcr.yml)). Neither
+  brings up the tunnel, so test a change to the VPN scripts against your provider too.
+
+- Run zizmor when a workflow changes (see [zizmor](#zizmor)).
+
+## Security scans
+
+Each of these workflows fails on findings. Fix a finding where you can; each tool's way
+to record a reviewed false positive is described below. Renovate merges its own PRs only
+once every check passes, so add any new workflow that runs on PRs to the `workflow_run`
+list in [renovate.yml](.github/workflows/renovate.yml).
+
+| Workflow | Finds | Runs on |
+| --- | --- | --- |
+| Gitleaks | Credentials in committed changes: a PR's or a push's own commits, or the whole history | PRs, pushes to `main`, weekly |
+| zizmor | Workflow problems such as injection, broad permissions, persisted credentials, and unpinned actions | PRs and pushes that change `.github/`, weekly |
+| ShellCheck | Word splitting and globbing, variables never set or never read, and other mistakes in the shell scripts | PRs and pushes that change a `*.sh` file |
+| Container Scan | Known vulnerabilities that have a fix, in the published `latest` image for amd64 and arm64 (Grype) | Daily |
+
+PRs that change the image also run **publish ghcr image**, which builds it on both
+architectures and smoke-tests it without publishing anything.
+
+### Gitleaks
+
+A PR's run scans the PR's own commits, and a push to `main` the commits it added. The
+weekly run, a manual run, and any change to the Gitleaks image, `.gitleaks.toml` or
+`.gitleaksignore` scan the whole history instead, which takes seconds here: only a new
+rule or a narrower exception can turn up something in a commit already scanned. Findings
+are redacted in the log. Locally it reads only committed changes:
+
+```bash
+image="$(sed -n 's/^ *GITLEAKS_IMAGE: //p' .github/workflows/gitleaks.yml)"
+docker run --rm -v "$PWD:/repo:ro" "$image" git /repo --log-opts=origin/main..HEAD --redact --verbose   # this branch
+docker run --rm -v "$PWD:/repo:ro" "$image" git /repo --log-opts=HEAD --redact --verbose                # everything
+```
+
+Neither exception file exists yet, since nothing has needed one. A reviewed placeholder
+goes in a `.gitleaks.toml` at the repository root, which extends the default rules
+(`[extend] useDefault = true`) with an allowlist that matches both the file and the exact
+value. Revoke a real credential first, then remove it from the PR branch's commits. If it
+has already reached `main`, add the finding's `Fingerprint` to a `.gitleaksignore`
+instead, with the reason above it.
+
+### zizmor
+
+zizmor runs the release that zizmor-action pins. Its online audits, which also check the
+pinned actions for known vulnerabilities, need a GitHub token; without one, zizmor runs
+offline. Every action is pinned to a commit, with the version in a comment that Renovate
+reads and updates. Silence a reviewed finding with `# zizmor: ignore[<audit>]` on the
+flagged line and the reason above it. Use [.github/zizmor.yml](.github/zizmor.yml) only
+where that line can't take the comment, such as a `uses:` line that ends in the version
+comment.
+
+```bash
+GH_TOKEN="$(gh auth token)" uvx zizmor .
+```
+
+### ShellCheck
+
+ShellCheck runs the release pinned in [shellcheck.yml](.github/workflows/shellcheck.yml)
+on every tracked `*.sh` file. Warnings and errors fail it; run it without `--severity` to
+see the notes and style suggestions too. The scripts source each other by their paths
+inside the image, which ShellCheck can't follow, so a variable that one script sets and
+another reads shows up as unset or unused. Silence a reviewed finding with a
+`# shellcheck disable=SC<code>` line right above the command, and the reason above that:
+
+```bash
+# watchdog.sh sources this file and reads qbittorrent_port
+# shellcheck disable=SC2034
+qbittorrent_port="${VPN_INCOMING_PORT}"
+```
+
+A script that dumb-init starts directly (`#!/usr/bin/dumb-init /bin/bash`) needs a
+`# shellcheck shell=bash` line under the shebang, or ShellCheck stops at the first line.
+
+### Container Scan
+
+Grype matches the image's pacman packages against the
+[Arch Linux security tracker](https://security.archlinux.org) and fails on high or
+critical vulnerabilities that have a fix. One the tracker lists without a fixed version
+doesn't fail it. The published image changes only on a push to `main` or when Arch ships
+a new qBittorrent, so a failing scan means a rebuild is due. A manual run of the build
+installs the newest version of every package and publishes the result:
+
+```bash
+gh workflow run publish-ghcr.yml
+```
+
+The tracker follows Arch's x86_64 packages. If only arm64 fails and a rebuild doesn't
+clear it, Arch Linux ARM hasn't packaged the fixed version yet, and the first run after
+it does will pass. Record a reviewed false positive as an `ignore` rule in a
+`.grype.yaml` at the repository root, with the reason. To scan the published image or a
+local build the same way with [Grype](https://github.com/anchore/grype):
+
+```bash
+grype registry:ghcr.io/voc0der/arch-qbittorrentvpn:latest --platform linux/arm64 --fail-on high --only-fixed
+grype docker:arch-qbittorrentvpn:dev --fail-on high --only-fixed
+```
+
+## Dependency updates
+
+[Renovate](.github/renovate.json5) runs from [renovate.yml](.github/workflows/renovate.yml)
+with a token from the Renovate GitHub App: the `RENOVATE_APP_CLIENT_ID` repository
+variable and the `RENOVATE_APP_PRIVATE_KEY` secret. It runs hourly, after every push to
+`main`, and when a check finishes on one of its branches. It keeps the actions and the
+scanner images current: each action is pinned to a commit with its version in a comment,
+and each scanner image to a digest under a `# renovate:` comment.
+
+- Minor, patch and digest updates merge themselves three days after release, once every
+  check on the PR has passed. Security updates don't wait.
+- Majors wait on the Dependency Dashboard issue until approved there.
+- Images on ghcr.io, such as Gitleaks, give Renovate no release date, so their updates
+  open without the wait and stay open for review.
