@@ -123,7 +123,7 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 - **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
 - **No AUR at startup.** The example startup script installs packages from the Arch repositories only.
 - **qBittorrent 5.3** config layout: HTTPS detection and localhost auth.
-- **Published to GHCR** for amd64 and arm64, and rebuilt daily whenever the Arch repos have a new qBittorrent.
+- **Published to GHCR** for amd64 and arm64, and rebuilt daily whenever the Arch repos have a new qBittorrent. Every publish is a [release](https://github.com/voc0der/arch-qbittorrentvpn/releases) whose notes say why it was built and what changed, and its version is an image tag too, such as `ghcr.io/voc0der/arch-qbittorrentvpn:1.0.0`, for pinning.
 
 ## Building
 
