@@ -224,8 +224,8 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		# note \K removes everything up to \K flag thus allowing variable lookbehind
 		export VPN_REMOTE_SERVER=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint(\s+)?=(\s+)?\K[^:]+' || true)
 		if [[ -z "${VPN_REMOTE_SERVER}" ]]; then
-			echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-			cat "${VPN_CONFIG}" && exit 1
+			echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'Endpoint' line, showing contents of file (keys masked) before exit..." | ts '%Y-%m-%d %H:%M:%.S'
+			redact.sh < "${VPN_CONFIG}" && exit 1
 		else
 			echo "[info] VPN_REMOTE_SERVER defined as '${VPN_REMOTE_SERVER}'" | ts '%Y-%m-%d %H:%M:%.S'
 		fi
@@ -242,8 +242,8 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 
 			export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
 			if [[ -z "${VPN_REMOTE_PORT}" ]]; then
-				echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-				cat "${VPN_CONFIG}" && exit 1
+				echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, showing contents of file (keys masked) before exit..." | ts '%Y-%m-%d %H:%M:%.S'
+				redact.sh < "${VPN_CONFIG}" && exit 1
 			fi
 
 		fi
@@ -336,7 +336,7 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 
 		export VPN_PASS=$(echo "${VPN_PASS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
 		if [[ ! -z "${VPN_PASS}" ]]; then
-			echo "[info] VPN_PASS defined as '${VPN_PASS}'" | ts '%Y-%m-%d %H:%M:%.S'
+			echo "[info] VPN_PASS defined as '***MASKED***'" | ts '%Y-%m-%d %H:%M:%.S'
 		else
 			echo "[warn] VPN_PASS not defined (via -e VPN_PASS), assuming authentication via other method" | ts '%Y-%m-%d %H:%M:%.S'
 		fi
