@@ -36,8 +36,23 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
 
   The WebUI should answer on <http://127.0.0.1:8080> within a few seconds. A PR that changes
   the image runs this check, and a second one with `ENABLE_QBITTORRENT=no`, on both
-  architectures (see [publish-ghcr.yml](.github/workflows/publish-ghcr.yml)). Neither
-  brings up the tunnel, so test a change to the VPN scripts against your provider too.
+  architectures (see [publish-ghcr.yml](.github/workflows/publish-ghcr.yml)).
+
+- Run the VPN start and leak tests against the build when the VPN scripts, the firewall or
+  anything they use changes. A PR that changes the image runs them too, on both
+  architectures:
+
+  ```bash
+  .github/scripts/test-vpn.sh arch-qbittorrentvpn:dev
+  ```
+
+  They start the image with the VPN on and a WireGuard server that never answers, then check
+  that it starts with the kill switch's DROP policies, that HTTP and DNS can't reach the
+  internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
+  just what they list, with the docker host standing in for a LAN host. Each check that
+  something is blocked comes with a control that the same thing works with the VPN off; a
+  network that blocks it by itself, such as outside DNS, skips that check with a warning.
+  The tunnel never connects, so test a change to how it connects against your provider too.
 
 - Run zizmor when a workflow changes (see [zizmor](#zizmor)).
 
@@ -56,7 +71,8 @@ list in [renovate.yml](.github/workflows/renovate.yml).
 | Container Scan | Known vulnerabilities that have a fix, in the published `latest` image for amd64 and arm64 (Grype) | Daily |
 
 PRs that change the image also run **publish ghcr image**, which builds it on both
-architectures and smoke-tests it without publishing anything.
+architectures, smoke-tests it and runs the VPN start and leak tests, without publishing
+anything. Pushes to `main` run the same before they publish.
 
 ### Gitleaks
 
