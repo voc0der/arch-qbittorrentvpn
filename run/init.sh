@@ -420,11 +420,30 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 
 	# VPN_INPUT and VPN_OUTPUT take exact entries, [address[/prefix]:]port[-port][/protocol],
 	# where the address is who may connect in, or what may be connected to (parse_port_rule
-	# in tools.sh), and has to be inside LAN_NETWORK. The _PORTS variables are shorthand for
-	# 0.0.0.0:<port>, the full allowance, and are merged in. An entry that is malformed or
-	# outside LAN_NETWORK stops the container rather than leave a rule out.
+	# in tools.sh), and has to be inside LAN_NETWORK or DOCKER_NETWORK. The _PORTS variables
+	# are shorthand for 0.0.0.0:<port>, the full allowance, and are merged in. An entry that
+	# is malformed or outside both stops the container rather than leave a rule out.
 	# shellcheck source=local/tools.sh
 	source tools.sh
+
+	# docker networks whose addresses VPN_INPUT and VPN_OUTPUT entries may use. Only that:
+	# it adds no route and no rule of its own
+	export DOCKER_NETWORK=$(echo "${DOCKER_NETWORK}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+	if [[ -n "${DOCKER_NETWORK}" ]]; then
+		IFS=',' read -ra docker_network_list <<< "${DOCKER_NETWORK}"
+		docker_networks=''
+		for docker_network_item in "${docker_network_list[@]}"; do
+			docker_network_item=$(echo "${docker_network_item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+			[[ -z "${docker_network_item}" ]] && continue
+			if ! is_ipv4_network "${docker_network_item}"; then
+				echo "[crit] DOCKER_NETWORK entry '${docker_network_item}' is not a network in CIDR form, e.g. 172.20.0.0/16, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+			fi
+			docker_networks+="${docker_networks:+,}${docker_network_item}"
+		done
+		export DOCKER_NETWORK="${docker_networks}"
+		echo "[info] DOCKER_NETWORK defined as '${DOCKER_NETWORK}'" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
+
 	if ! VPN_INPUT=$(merge_port_rules VPN_INPUT "${VPN_INPUT}" "${VPN_INPUT_PORTS}" 2>&1); then
 		echo "${VPN_INPUT}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 	fi
@@ -432,7 +451,7 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		echo "${VPN_OUTPUT}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 	fi
 	for name in VPN_INPUT VPN_OUTPUT; do
-		if ! lan_check=$(check_port_rules_in_lan "${name}" "${!name}" "${LAN_NETWORK}" 2>&1); then
+		if ! lan_check=$(check_port_rules_in_lan "${name}" "${!name}" "${LAN_NETWORK}" "${DOCKER_NETWORK}" 2>&1); then
 			echo "${lan_check}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 		fi
 	done

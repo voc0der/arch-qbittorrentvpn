@@ -9,9 +9,9 @@ get_docker_networking
 
 # What may pass outside the tunnel, as VPN_INPUT and VPN_OUTPUT entries, which init.sh has
 # merged with the _PORTS variables and checked (parse_port_rule in tools.sh). An entry's
-# address is the far end, inside LAN_NETWORK; one without an address is for any client
-# (input) or every LAN_NETWORK (output). Without a protocol, input entries allow tcp and
-# udp, and output entries tcp, as the _PORTS variables always have.
+# address is the far end, inside LAN_NETWORK or DOCKER_NETWORK; one without an address is
+# for any client (input) or every LAN_NETWORK (output). Without a protocol, input entries
+# allow tcp and udp, and output entries tcp, as the _PORTS variables always have.
 input_rules=()
 
 # set by parse_port_rule, for each entry in turn
