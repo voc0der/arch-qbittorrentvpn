@@ -118,10 +118,11 @@ Grype matches the image's pacman packages against the
 critical vulnerabilities that have a fix. One the tracker lists without a fixed version
 doesn't fail it. The published image changes only on a push to `main` or when Arch ships
 a new qBittorrent, so a failing scan means a rebuild is due. A manual run of the build
-installs the newest version of every package and publishes the result:
+installs the newest version of every package and releases the result, with the reason in
+its notes:
 
 ```bash
-gh workflow run publish-ghcr.yml
+gh workflow run publish-ghcr.yml -f reason='Container Scan: <package> fix in Arch'
 ```
 
 The tracker follows Arch's x86_64 packages. If only arm64 fails and a rebuild doesn't
@@ -133,6 +134,26 @@ local build the same way with [Grype](https://github.com/anchore/grype):
 ```bash
 grype registry:ghcr.io/voc0der/arch-qbittorrentvpn:latest --platform linux/arm64 --fail-on high --only-fixed
 grype docker:arch-qbittorrentvpn:dev --fail-on high --only-fixed
+```
+
+## Releases
+
+Every image [publish-ghcr.yml](.github/workflows/publish-ghcr.yml) publishes is also a
+GitHub release, tagged `vX.Y.Z`, and the image is tagged `X.Y.Z` as well as `latest` and
+`sha-<commit>`. A push to `main` that changes the image, the daily check finding a new
+qBittorrent, and a manual run each release the next patch version. The notes say why it
+was released, list the commits since the previous release, and list the packages that
+changed ([release-notes.sh](.github/scripts/release-notes.sh)). Each release carries the
+full package lists, `packages-amd64.txt` and `packages-arm64.txt`, for the next one to
+compare with.
+
+To release a version of your own, such as a new minor or major version, draft a release on
+GitHub with a new `vX.Y.Z` tag on `main` and publish it. That builds and publishes the image
+as `X.Y.Z` and `latest`, and adds the same details below your notes. Automatic releases
+carry on from the highest tag. A manual run can give its reason for the notes:
+
+```bash
+gh workflow run publish-ghcr.yml -f reason='Container Scan: openssl fix in Arch'
 ```
 
 ## Root filesystem
