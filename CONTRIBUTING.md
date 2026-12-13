@@ -14,7 +14,8 @@ For what the image does and how to configure it, see [README.md](./README.md).
 - PR titles: `fix(scope): summary`, `feat(scope): summary`, `refactor(scope): summary`
 
 Scopes in use: `build` (the Dockerfile and `build/`), `scripts` (`run/`), `config`
-(`config/`), `ci` (`.github/`), `deps` and `docs`. Renovate names its own branches and PRs.
+(`config/`), `ci` (`.github/`), `deps` and `docs`. Renovate follows them too: its branches
+are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
 
 ## Before Opening a PR
 

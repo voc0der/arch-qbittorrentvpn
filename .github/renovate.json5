@@ -1,6 +1,10 @@
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-  extends: ['config:recommended', 'group:allNonMajor'],
+  // Branches, commits and PR titles follow CONTRIBUTING.md: fix/deps-<update> branches,
+  // and fix(deps): commits and titles. config:recommended makes most updates chore(deps),
+  // which :semanticCommitTypeAll(fix) overrides because it comes later.
+  extends: ['config:recommended', 'group:allNonMajor', ':semanticCommits', ':semanticCommitTypeAll(fix)'],
+  branchPrefix: 'fix/deps-',
   // Vulnerabilities come from two sources: this repository's Dependabot alerts, and
   // osv.dev, which also carries advisories that never reach GitHub's database. A fix
   // flagged by both still arrives as one PR.

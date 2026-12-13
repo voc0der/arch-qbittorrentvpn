@@ -18,7 +18,8 @@ on:
       - ShellCheck
       - zizmor
     types: [completed]
-    branches: ['renovate/**']
+    # Renovate's branches, as branchPrefix in .github/renovate.json5 names them.
+    branches: ['fix/deps-**']
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   renovate:
-    # A pull request from a fork can name its branch renovate/*, so only branches in this
+    # A pull request from a fork can name its branch fix/deps-*, so only branches in this
     # repository count.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
