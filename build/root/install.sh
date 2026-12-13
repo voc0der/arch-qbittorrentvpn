@@ -30,57 +30,33 @@ if [[ -z "${TARGETARCH}" ]]; then
 	exit 1
 fi
 
-# insert the contents of a file into /usr/bin/init.sh (from the binhex/arch-base image) in place
-# of a placeholder comment. fails the build if the placeholder is gone, so a change to the base
-# image breaks the build here rather than shipping an image that silently skips the vpn setup.
-function inject_into_init() {
-	local placeholder="${1}"
-	local file="${2}"
-
-	if ! grep -q "^# ${placeholder}$" /usr/bin/init.sh; then
-		echo "[crit] Placeholder '# ${placeholder}' not found in /usr/bin/init.sh, base image has changed, exiting build process..."
-		exit 1
-	fi
-
-	sed -i "/^# ${placeholder}$/{
-    s/^# ${placeholder}$//
-    r ${file}
-}" /usr/bin/init.sh
-	rm "${file}"
-}
-
 # write APPNAME and RELEASETAG to file to record the app name and release tag used to build the image
 echo -e "export APPNAME=${APPNAME}\nexport IMAGE_RELEASE_TAG=${RELEASETAG}\n" >> '/etc/image-build-info'
-
-# ensure we have the latest builds scripts
-refresh.sh
 
 # pacman packages
 ####
 
-# call pacman db and package updater script
-source upd.sh
-
 # define pacman packages, vpn first then app
 pacman_packages="base-devel rust kmod ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
 
-# install packages using pacman (upd.sh has already synced and upgraded the system)
+# install packages using pacman (base.sh has already synced and upgraded the system)
+# shellcheck disable=SC2086 # a list of package names
 pacman -S --needed $pacman_packages --noconfirm
 
 # cargo (rust) install - boringtun-cli
 ####
 
-# install boringtun-cli using rust tool 'cargo'
-cargo install boringtun-cli
-
-# move and chmod compiled binary to /usr/local/bin
-mv /home/nobody/.cargo/bin/boringtun-cli /usr/local/bin/
-chmod +x /usr/local/bin/boringtun-cli
+# userspace wireguard, for USERSPACE_WIREGUARD=yes. Arch does not package it, so it is
+# built from crates.io at a fixed version, with the dependency versions it was released with
+# renovate: datasource=crate depName=boringtun-cli
+boringtun_version="0.7.1"
+CARGO_HOME='/tmp/cargo' cargo install --locked --version "${boringtun_version}" --root '/usr/local' boringtun-cli
+rm -f '/usr/local/.crates.toml' '/usr/local/.crates2.json'
 
 # container perms
 ####
 
-# define comma separated list of paths
+# define comma separated list of paths, init.sh chowns the same paths to PUID/PGID at startup
 install_paths="/home/nobody"
 
 # split comma separated string into list for install paths
@@ -100,322 +76,33 @@ done
 install_paths=$(echo "${install_paths}" | tr ',' ' ')
 
 # set permissions for container during build - Do NOT double quote variable for install_paths otherwise this will wrap space separated paths as a single string
+# shellcheck disable=SC2086 # split on purpose, see above
 chmod -R 775 ${install_paths}
 
-# tell init.sh which paths to chown to PUID/PGID at startup
-cat <<EOF > /tmp/permissions_heredoc
-install_paths="${install_paths}"
-EOF
-
-inject_into_init 'PERMISSIONS_PLACEHOLDER' '/tmp/permissions_heredoc'
-
-# env vars
+# cleanup
 ####
 
-# the vpn env vars and then the app env vars are both inserted at ENVVARS_PLACEHOLDER, which
-# every binhex app image uses. ENVVARS_COMMON_PLACEHOLDER (vpn images only) is not relied on.
+# base-devel and rust were only needed to build boringtun-cli. Removing them takes along
+# everything that only they needed
+pacman -Rns --noconfirm base-devel rust
 
-# env vars - vpn
-cat <<'EOF' > /tmp/envvars_heredoc
-
-# check for presence of network interface docker0
-check_network=$(ifconfig | grep docker0 || true)
-
-# if network interface docker0 is present then we are running in host mode and thus must exit
-if [[ ! -z "${check_network}" ]]; then
-	echo "[crit] Network type detected as 'Host', this will cause major issues, please stop the container and switch back to 'Bridge' mode" | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+# and anything else nothing needs any more
+orphans=$(pacman -Qtdq || true)
+if [[ -n "${orphans}" ]]; then
+	# shellcheck disable=SC2086 # a list of package names
+	pacman -Rns --noconfirm ${orphans}
 fi
 
-export VPN_ENABLED=$(echo "${VPN_ENABLED,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ ! -z "${VPN_ENABLED}" ]]; then
-	if [ "${VPN_ENABLED}" != "no" ]; then
-		export VPN_ENABLED="yes"
-		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		export VPN_ENABLED="no"
-		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
-		echo "[warn] !!IMPORTANT!! VPN IS SET TO DISABLED', YOU WILL NOT BE SECURE" | ts '%Y-%m-%d %H:%M:%.S'
-	fi
-else
-	echo "[warn] VPN_ENABLED not defined,(via -e VPN_ENABLED), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
-	export VPN_ENABLED="yes"
-fi
+# empty the package cache (the prompt defaults to no, hence yes)
+yes | pacman -Scc
 
-if [[ "${VPN_ENABLED}" == "yes" ]]; then
-
-	# listen for incoming connections on port 1234 from other containers, this is used to trigger
-	# the restart of the containers sharing the network if the vpn container is restarted.
-	nohup nc -l -s 127.0.0.1 -p 1234 -k &>> '/tmp/nc_listen.log' &
-
-	# wireguard is the only vpn client, openvpn was removed. VPN_CLIENT is optional and is
-	# checked so a leftover VPN_CLIENT=openvpn fails here instead of quietly switching client.
-	export VPN_CLIENT=$(echo "${VPN_CLIENT,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ -n "${VPN_CLIENT}" && "${VPN_CLIENT}" != "wireguard" ]]; then
-		echo "[crit] VPN_CLIENT defined as '${VPN_CLIENT}', only 'wireguard' is supported (OpenVPN was removed), exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-	fi
-	echo "[info] VPN_CLIENT defined as 'wireguard'" | ts '%Y-%m-%d %H:%M:%.S'
-	export VPN_CLIENT="wireguard"
-
-	# get values from env vars as defined by user
-	export VPN_PROV=$(echo "${VPN_PROV}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${VPN_PROV}" ]]; then
-		echo "[info] VPN_PROV defined as '${VPN_PROV}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[crit] VPN_PROV not defined,(via -e VPN_PROV), exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-	fi
-
-	# create directory to store wireguard config files
-	mkdir -p /config/wireguard
-
-	# set perms and owner for files in /config/wireguard directory
-	set +e
-	chown -R "${PUID}":"${PGID}" "/config/wireguard" &> /dev/null
-	exit_code_chown=$?
-	chmod -R 775 "/config/wireguard" &> /dev/null
-	exit_code_chmod=$?
-	set -e
-
-	if (( ${exit_code_chown} != 0 || ${exit_code_chmod} != 0 )); then
-		echo "[warn] Unable to chown/chmod /config/wireguard/, assuming SMB mountpoint" | ts '%Y-%m-%d %H:%M:%.S'
-	fi
-
-	# force removal of mac os resource fork files in wireguard folder
-	rm -rf /config/wireguard/._*.conf
-
-	# wildcard search for wireguard config files (match on first result)
-	vpn_config_path=$(find /config/wireguard -maxdepth 1 -name "*.conf" -print -quit)
-
-	if [[ -z "${vpn_config_path}" ]]; then
-
-		if [[ "${VPN_PROV}" == "pia" ]]; then
-
-			# if conf file not found in /config/wireguard then set defaults, wireguard config
-			# file for pia will be dynamically generated and visible on next startup
-
-			echo "[info] VPN_CONFIG not defined (wireguard config doesnt file exists), defaulting to '/config/wireguard/wg0.conf'" | ts '%Y-%m-%d %H:%M:%.S'
-			export VPN_CONFIG="/config/wireguard/wg0.conf"
-
-			echo "[info] VPN_REMOTE_SERVER not defined (wireguard config doesnt file exists), defaulting to 'nl-amsterdam.privacy.network'" | ts '%Y-%m-%d %H:%M:%.S'
-			export VPN_REMOTE_SERVER="nl-amsterdam.privacy.network"
-
-			echo "[info] VPN_REMOTE_PORT not defined (wireguard config file doesnt exists), defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
-			export VPN_REMOTE_PORT="1337"
-
-		else
-
-			# if conf file not found in /config/wireguard and provider is not pia then exit
-			echo "[crit] No WireGuard config file located in /config/wireguard/ (conf extension), please download from your VPN provider and then restart this container, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-
-		fi
-
-	else
-
-		# rename wireguard config file to prevent issues with spaces and other illegal characters for device
-		export  VPN_CONFIG="/config/wireguard/wg0.conf"
-		if [[ $(basename "${vpn_config_path}") != wg0.conf ]]; then
-			mv "${vpn_config_path}" "${VPN_CONFIG}"
-		fi
-		echo "[info] WireGuard config file (conf extension) is located at ${VPN_CONFIG}" | ts '%Y-%m-%d %H:%M:%.S'
-
-		# convert CRLF (windows) to LF (unix) for wireguard conf file
-		dos2unix.sh "${VPN_CONFIG}"
-
-		# get endpoint line from wireguard config file
-		# note \K removes everything up to \K flag thus allowing variable lookbehind
-		export VPN_REMOTE_SERVER=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint(\s+)?=(\s+)?\K[^:]+' || true)
-		if [[ -z "${VPN_REMOTE_SERVER}" ]]; then
-			echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'Endpoint' line, showing contents of file (keys masked) before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-			redact.sh < "${VPN_CONFIG}" && exit 1
-		else
-			echo "[info] VPN_REMOTE_SERVER defined as '${VPN_REMOTE_SERVER}'" | ts '%Y-%m-%d %H:%M:%.S'
-		fi
-
-		if [[ "${VPN_PROV}" == "pia" ]]; then
-
-			export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
-			if [[ -z "${VPN_REMOTE_PORT}" ]]; then
-				echo "[warn] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
-				export VPN_REMOTE_PORT="1337"
-			fi
-
-		else
-
-			export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
-			if [[ -z "${VPN_REMOTE_PORT}" ]]; then
-				echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, showing contents of file (keys masked) before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-				redact.sh < "${VPN_CONFIG}" && exit 1
-			fi
-
-		fi
-		echo "[info] VPN_REMOTE_PORT defined as '${VPN_REMOTE_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
-
-	fi
-
-	# device type (derived from the wireguard config filename without the file extesion) will always be wg0
-	# as we forceably rename the file
-	echo "[info] VPN_DEVICE_TYPE defined as 'wg0'" | ts '%Y-%m-%d %H:%M:%.S'
-	export VPN_DEVICE_TYPE="wg0"
-
-	# protocol for wireguard is always udp
-	echo "[info] VPN_REMOTE_PROTOCOL defined as 'udp'" | ts '%Y-%m-%d %H:%M:%.S'
-	export VPN_REMOTE_PROTOCOL="udp"
-
-	export USERSPACE_WIREGUARD=$(echo "${USERSPACE_WIREGUARD}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${USERSPACE_WIREGUARD}" ]]; then
-		echo "[info] USERSPACE_WIREGUARD defined as '${USERSPACE_WIREGUARD}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[info] USERSPACE_WIREGUARD not defined (via -e USERSPACE_WIREGUARD), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
-		export USERSPACE_WIREGUARD="no"
-	fi
-
-
-	export NAME_SERVERS=$(echo "${NAME_SERVERS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${NAME_SERVERS}" ]]; then
-		echo "[info] NAME_SERVERS defined as '${NAME_SERVERS}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[warn] NAME_SERVERS not defined (via -e NAME_SERVERS), defaulting to name servers defined in readme.md" | ts '%Y-%m-%d %H:%M:%.S'
-		export NAME_SERVERS="1.1.1.1,1.0.0.1"
-	fi
-
-	# resolve vpn endpoints, drop all, allow vpn endpoints, if client pia then also allow pia api and pia website
-	source /root/iptable-init.sh
-
-	export LAN_NETWORK=$(echo "${LAN_NETWORK}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${LAN_NETWORK}" ]]; then
-		echo "[info] LAN_NETWORK defined as '${LAN_NETWORK}'" | ts '%Y-%m-%d %H:%M:%.S'
-		faq_vpn_url="https://github.com/binhex/documentation/blob/master/docker/faq/vpn.md"
-
-		# split comma separated string into list from LAN_NETWORK env variable
-		IFS=',' read -ra lan_network_list <<< "${LAN_NETWORK}"
-		for i in "${lan_network_list[@]}"; do
-			if echo "${i}" | grep -q -P -m 1 '\/8$'; then
-				if echo "${i}" | grep -q -v -P -m 1 '\.0\.0\.0\/8$'; then
-					echo "[warn] Network '${i}' incorrectly defined, see Q4. ${faq_vpn_url}" | ts '%Y-%m-%d %H:%M:%.S'
-					first_octet=$(echo "${i}" | grep -P -o -m 1 '^\d{1,3}')
-					i="${first_octet}.0.0.0/8"
-					echo "[info] Network corrected to '${i}'" | ts '%Y-%m-%d %H:%M:%.S'
-				fi
-			elif echo "${i}" | grep -q -P -m 1 '\/16$'; then
-				if echo "${i}" | grep -q -v -P -m 1 '\.0\.0\/16$'; then
-					echo "[warn] Network '${i}' incorrectly defined, see Q4. ${faq_vpn_url}" | ts '%Y-%m-%d %H:%M:%.S'
-					first_second_octet=$(echo "${i}" | grep -P -o -m 1 '^\d{1,3}\.\d{1,3}')
-					i="${first_second_octet}.0.0/16"
-					echo "[info] Network corrected to '${i}'" | ts '%Y-%m-%d %H:%M:%.S'
-				fi
-			elif echo "${i}" | grep -q -P -m 1 '\/24$'; then
-				if echo "${i}" | grep -q -v -P -m 1 '\.0\/24$'; then
-					echo "[warn] Network '${i}' incorrectly defined, see Q4. ${faq_vpn_url}" | ts '%Y-%m-%d %H:%M:%.S'
-					first_second_third_octet=$(echo "${i}" | grep -P -o -m 1 '^\d{1,3}\.\d{1,3}\.\d{1,3}')
-					i="${first_second_third_octet}.0/24"
-					echo "[info] Network corrected to '${i}'" | ts '%Y-%m-%d %H:%M:%.S'
-				fi
-			fi
-
-			# strip out spaces
-			i=$(echo "${i}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-
-			# append to variable with comma
-			NETWORK+="${i},"
-		done
-
-		# strip out trailing comma
-		export LAN_NETWORK=${NETWORK%?}
-
-		echo "[info] LAN_NETWORK exported as '${LAN_NETWORK}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[crit] LAN_NETWORK not defined (via -e LAN_NETWORK), exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-	fi
-
-	if [[ "${VPN_PROV}" != "airvpn" ]]; then
-		export VPN_USER=$(echo "${VPN_USER}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${VPN_USER}" ]]; then
-			echo "[info] VPN_USER defined as '${VPN_USER}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[warn] VPN_USER not defined (via -e VPN_USER), assuming authentication via other method" | ts '%Y-%m-%d %H:%M:%.S'
-		fi
-
-		export VPN_PASS=$(echo "${VPN_PASS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${VPN_PASS}" ]]; then
-			echo "[info] VPN_PASS defined as '***MASKED***'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[warn] VPN_PASS not defined (via -e VPN_PASS), assuming authentication via other method" | ts '%Y-%m-%d %H:%M:%.S'
-		fi
-	fi
-
-	if [[ "${VPN_PROV}" == "pia" ]]; then
-
-		export STRICT_PORT_FORWARD=$(echo "${STRICT_PORT_FORWARD}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${STRICT_PORT_FORWARD}" ]]; then
-			echo "[info] STRICT_PORT_FORWARD defined as '${STRICT_PORT_FORWARD}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[warn] STRICT_PORT_FORWARD not defined (via -e STRICT_PORT_FORWARD), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
-			export STRICT_PORT_FORWARD="yes"
-		fi
-
-	fi
-
-	export ADDITIONAL_PORTS=$(echo "${ADDITIONAL_PORTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	export VPN_INPUT_PORTS=$(echo "${VPN_INPUT_PORTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${ADDITIONAL_PORTS}" ]]; then
-		echo "[warn] ADDITIONAL_PORTS DEPRECATED, please rename env var to 'VPN_INPUT_PORTS'" | ts '%Y-%m-%d %H:%M:%.S'
-		echo "[info] ADDITIONAL_PORTS defined as '${ADDITIONAL_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
-		export VPN_INPUT_PORTS="${ADDITIONAL_PORTS}"
-	elif [[ ! -z "${VPN_INPUT_PORTS}" ]]; then
-		echo "[info] VPN_INPUT_PORTS defined as '${VPN_INPUT_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[info] VPN_INPUT_PORTS not defined (via -e VPN_INPUT_PORTS), skipping allow for custom incoming ports" | ts '%Y-%m-%d %H:%M:%.S'
-	fi
-
-	export VPN_OUTPUT_PORTS=$(echo "${VPN_OUTPUT_PORTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${VPN_OUTPUT_PORTS}" ]]; then
-		echo "[info] VPN_OUTPUT_PORTS defined as '${VPN_OUTPUT_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[info] VPN_OUTPUT_PORTS not defined (via -e VPN_OUTPUT_PORTS), skipping allow for custom outgoing ports" | ts '%Y-%m-%d %H:%M:%.S'
-	fi
-
-	export ENABLE_STARTUP_SCRIPTS=$(echo "${ENABLE_STARTUP_SCRIPTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${ENABLE_STARTUP_SCRIPTS}" ]]; then
-		echo "[info] ENABLE_STARTUP_SCRIPTS defined as '${ENABLE_STARTUP_SCRIPTS}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[info] ENABLE_STARTUP_SCRIPTS not defined (via -e ENABLE_STARTUP_SCRIPTS), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
-		export ENABLE_STARTUP_SCRIPTS="no"
-	fi
-
-fi
-
-EOF
-
-# env vars - app
-cat <<'EOF' >> /tmp/envvars_heredoc
-
-# ENABLE_QBITTORRENT=no runs the container as a plain vpn, for other containers to join
-export ENABLE_QBITTORRENT=$(echo "${ENABLE_QBITTORRENT,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ -z "${ENABLE_QBITTORRENT}" ]]; then
-	echo "[info] ENABLE_QBITTORRENT not defined (via -e ENABLE_QBITTORRENT), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
-	export ENABLE_QBITTORRENT="yes"
-elif [[ "${ENABLE_QBITTORRENT}" == "yes" || "${ENABLE_QBITTORRENT}" == "no" ]]; then
-	echo "[info] ENABLE_QBITTORRENT defined as '${ENABLE_QBITTORRENT}'" | ts '%Y-%m-%d %H:%M:%.S'
-else
-	echo "[crit] ENABLE_QBITTORRENT defined as '${ENABLE_QBITTORRENT}', must be 'yes' or 'no', exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-fi
-
-if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
-	export WEBUI_PORT=$(echo "${WEBUI_PORT}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${WEBUI_PORT}" ]]; then
-		echo "[info] WEBUI_PORT defined as '${WEBUI_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[warn] WEBUI_PORT not defined (via -e WEBUI_PORT), defaulting to '8080'" | ts '%Y-%m-%d %H:%M:%.S'
-		export WEBUI_PORT="8080"
-	fi
-else
-	echo "[info] qBittorrent disabled, running as a VPN container only" | ts '%Y-%m-%d %H:%M:%.S'
-fi
-
-export APPLICATION="qbittorrent"
-
-EOF
-
-inject_into_init 'ENVVARS_PLACEHOLDER' '/tmp/envvars_heredoc'
-
-# cleanup
-cleanup.sh
+rm -rf \
+	/var/cache/* \
+	/var/empty/.cache/* \
+	/usr/share/locale/* \
+	/usr/share/man/* \
+	/usr/share/gtk-doc/* \
+	/usr/share/info/* \
+	/root/.cache \
+	/home/nobody/.cache \
+	/tmp/*

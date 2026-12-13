@@ -42,5 +42,14 @@
         '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Z_]+_IMAGE: [^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})',
       ],
     },
+    {
+      // Tools the build scripts fetch at a fixed version, such as boringtun-cli. Each is a
+      // *_version variable with a "# renovate:" comment on the line above.
+      customType: 'regex',
+      managerFilePatterns: ['/^build/.+\\.sh$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[a-z_]+_version="(?<currentValue>[^"]+)"',
+      ],
+    },
   ],
 }

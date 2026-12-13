@@ -134,14 +134,34 @@ grype registry:ghcr.io/voc0der/arch-qbittorrentvpn:latest --platform linux/arm64
 grype docker:arch-qbittorrentvpn:dev --fail-on high --only-fixed
 ```
 
+## Root filesystem
+
+The image starts from the Arch Linux bootstrap tarball (amd64) or the Arch Linux ARM
+tarball (arm64), whichever is the latest release when it builds.
+[fetch.sh](build/rootfs/fetch.sh) unpacks it only once its signature checks out against
+the key in [build/rootfs/keys](build/rootfs/keys), whose fingerprint the script also pins.
+[base.sh](build/root/base.sh) then sets up pacman and the base system, as binhex/arch-base
+did but with package signature checks on, and [install.sh](build/root/install.sh) adds the
+VPN and qBittorrent. The pacman mirrors for each architecture are in
+[build/pacman](build/pacman), which the daily qBittorrent check reads too.
+
+A build that fails with `No mirror served a ... signed by` most likely means a new key signs
+the releases. Arch names its release signing key on <https://archlinux.org/download/>.
+Confirm the new key's fingerprint from at least two independent sources, such as the
+distribution's keyring package (`archlinux-keyring` or `archlinuxarm-keyring`), Arch's WKD
+and a keyserver. Then replace the key file and the fingerprint in fetch.sh in one commit.
+
 ## Dependency updates
 
 [Renovate](.github/renovate.json5) runs from [renovate.yml](.github/workflows/renovate.yml)
 with a token from the Renovate GitHub App: the `RENOVATE_APP_CLIENT_ID` repository
 variable and the `RENOVATE_APP_PRIVATE_KEY` secret. It runs hourly, after every push to
-`main`, and when a check finishes on one of its branches. It keeps the actions and the
-scanner images current: each action is pinned to a commit with its version in a comment,
-and each scanner image to a digest under a `# renovate:` comment.
+`main`, and when a check finishes on one of its branches. It keeps current the actions,
+the scanner images, the Alpine image the Dockerfile fetches the root filesystem with, and
+boringtun-cli. Each action is pinned to a commit with its version in a comment, each image
+to a digest, and each scanner image and build tool sits under a `# renovate:` comment.
+dumb-init, last released in 2021, is pinned in base.sh with its checksums and is updated
+by hand.
 
 - Minor, patch and digest updates merge themselves three days after release, once every
   check on the PR has passed. Security updates don't wait.

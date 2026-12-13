@@ -1,0 +1,9 @@
+# The mirrors pacman uses while the image is built, and that
+# .github/scripts/check-qbittorrent.sh reads to see what a rebuild would install.
+# The ones that answer over HTTPS come first.
+Server = https://de3.mirror.archlinuxarm.org/$arch/$repo
+Server = https://ca.us.mirror.archlinuxarm.org/$arch/$repo
+Server = https://fl.us.mirror.archlinuxarm.org/$arch/$repo
+Server = https://de4.mirror.archlinuxarm.org/$arch/$repo
+Server = https://de5.mirror.archlinuxarm.org/$arch/$repo
+Server = https://eu.mirror.archlinuxarm.org/$arch/$repo
