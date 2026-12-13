@@ -30,6 +30,25 @@ if [[ -z "${TARGETARCH}" ]]; then
 	exit 1
 fi
 
+# insert the contents of a file into /usr/bin/init.sh (from the binhex/arch-base image) in place
+# of a placeholder comment. fails the build if the placeholder is gone, so a change to the base
+# image breaks the build here rather than shipping an image that silently skips the vpn setup.
+function inject_into_init() {
+	local placeholder="${1}"
+	local file="${2}"
+
+	if ! grep -q "^# ${placeholder}$" /usr/bin/init.sh; then
+		echo "[crit] Placeholder '# ${placeholder}' not found in /usr/bin/init.sh, base image has changed, exiting build process..."
+		exit 1
+	fi
+
+	sed -i "/^# ${placeholder}$/{
+    s/^# ${placeholder}$//
+    r ${file}
+}" /usr/bin/init.sh
+	rm "${file}"
+}
+
 # write APPNAME and RELEASETAG to file to record the app name and release tag used to build the image
 echo -e "export APPNAME=${APPNAME}\nexport IMAGE_RELEASE_TAG=${RELEASETAG}\n" >> '/etc/image-build-info'
 
@@ -45,14 +64,8 @@ source upd.sh
 # define pacman packages, vpn first then app
 pacman_packages="base-devel rust kmod openvpn ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
 
-# install compiled packages using pacman
-if [[ -n "${pacman_packages}" ]]; then
-	# arm64 currently targetting aor not archive, so we need to update the system first
-	if [[ "${TARGETARCH}" == "arm64" ]]; then
-		pacman -Syu --noconfirm
-	fi
-	pacman -S --needed $pacman_packages --noconfirm
-fi
+# install packages using pacman (upd.sh has already synced and upgraded the system)
+pacman -S --needed $pacman_packages --noconfirm
 
 # cargo (rust) install - boringtun-cli
 ####
@@ -89,22 +102,21 @@ install_paths=$(echo "${install_paths}" | tr ',' ' ')
 # set permissions for container during build - Do NOT double quote variable for install_paths otherwise this will wrap space separated paths as a single string
 chmod -R 775 ${install_paths}
 
-# In install.sh heredoc, replace the chown section:
+# tell init.sh which paths to chown to PUID/PGID at startup
 cat <<EOF > /tmp/permissions_heredoc
 install_paths="${install_paths}"
 EOF
 
-# replace permissions placeholder string with contents of file (here doc)
-sed -i '/# PERMISSIONS_PLACEHOLDER/{
-    s/# PERMISSIONS_PLACEHOLDER//g
-    r /tmp/permissions_heredoc
-}' /usr/bin/init.sh
-rm /tmp/permissions_heredoc
+inject_into_init 'PERMISSIONS_PLACEHOLDER' '/tmp/permissions_heredoc'
 
-# env vars - vpn
+# env vars
 ####
 
-cat <<'EOF' > /tmp/envvars_common_heredoc
+# the vpn env vars and then the app env vars are both inserted at ENVVARS_PLACEHOLDER, which
+# every binhex app image uses. ENVVARS_COMMON_PLACEHOLDER (vpn images only) is not relied on.
+
+# env vars - vpn
+cat <<'EOF' > /tmp/envvars_heredoc
 
 # check for presence of network interface docker0
 check_network=$(ifconfig | grep docker0 || true)
@@ -498,17 +510,8 @@ fi
 
 EOF
 
-# replace env vars common placeholder string with contents of file (here doc)
-sed -i '/# ENVVARS_COMMON_PLACEHOLDER/{
-    s/# ENVVARS_COMMON_PLACEHOLDER//g
-    r /tmp/envvars_common_heredoc
-}' /usr/bin/init.sh
-rm /tmp/envvars_common_heredoc
-
 # env vars - app
-####
-
-cat <<'EOF' > /tmp/envvars_heredoc
+cat <<'EOF' >> /tmp/envvars_heredoc
 
 # ENABLE_QBITTORRENT=no runs the container as a plain vpn, for other containers to join
 export ENABLE_QBITTORRENT=$(echo "${ENABLE_QBITTORRENT,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
@@ -537,12 +540,7 @@ export APPLICATION="qbittorrent"
 
 EOF
 
-# replace env vars placeholder string with contents of file (here doc)
-sed -i '/# ENVVARS_PLACEHOLDER/{
-    s/# ENVVARS_PLACEHOLDER//g
-    r /tmp/envvars_heredoc
-}' /usr/bin/init.sh
-rm /tmp/envvars_heredoc
+inject_into_init 'ENVVARS_PLACEHOLDER' '/tmp/envvars_heredoc'
 
 # cleanup
 cleanup.sh

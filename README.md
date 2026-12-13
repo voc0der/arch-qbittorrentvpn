@@ -1,252 +1,138 @@
-# Application
+# arch-qbittorrentvpn
 
-<!-- markdownlint-disable MD033 -->
+[![Since](https://img.shields.io/badge/since-10%2F30%2F2026-2563EB?style=flat-square&logo=github&logoColor=white)](https://github.com/voc0der/arch-qbittorrentvpn)
+[![License](https://img.shields.io/github/license/voc0der/arch-qbittorrentvpn?label=&style=flat-square&logo=opensourceinitiative)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/voc0der/arch-qbittorrentvpn/publish-ghcr.yml?branch=ghcr-build&label=build&style=flat-square&logo=githubactions)](https://github.com/voc0der/arch-qbittorrentvpn/actions/workflows/publish-ghcr.yml)
+[![Image](https://img.shields.io/badge/ghcr.io-arch--qbittorrentvpn-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/voc0der/arch-qbittorrentvpn/pkgs/container/arch-qbittorrentvpn)
 
-[qBittorrent](https://www.qbittorrent.org/)
+qBittorrent behind a WireGuard or OpenVPN tunnel, with an iptables kill switch that blocks all traffic while the tunnel is down. On PIA and ProtonVPN it requests a forwarded port, keeps it alive, and sets qBittorrent's listening port to match whenever it changes. Set `ENABLE_QBITTORRENT=no` and the same image runs as a plain VPN container that other containers share.
 
-[Privoxy](http://www.privoxy.org/)
+A maintained fork of binhex's [arch-qbittorrentvpn](https://github.com/binhex/arch-qbittorrentvpn) and [arch-int-vpn](https://github.com/binhex/arch-int-vpn), which binhex retired in November 2026. See [changes from binhex](#changes-from-binhex).
 
-[microsocks](https://github.com/rofl0r/microsocks)
+## Setup
 
-[OpenVPN](https://openvpn.net/)
+### qBittorrent
 
-[WireGuard](https://www.wireguard.com/)
-
-## Description
-
-qBittorrent is a bittorrent client programmed in C++ / Qt that uses libtorrent
-(sometimes called libtorrent-rasterbar) by Arvid Norberg. It aims to be a good
-alternative to all other bittorrent clients out there. qBittorrent is fast,
-stable and provides unicode support as well as many features.
-
-This Docker includes OpenVPN and WireGuard to ensure a secure and private
-connection to the Internet, including use of iptables to prevent IP leakage when
-the tunnel is down. It also includes Privoxy to allow unfiltered access to index
-sites, to use Privoxy please point your application at `http://<host ip>:8118`.
-
-## Build notes
-
-Latest stable qBittorrent release from Arch Linux repo.
-
-Latest stable Privoxy release from Arch Linux repo.
-
-Latest stable microsocks release from GitHub.
-
-Latest stable OpenVPN release from Arch Linux repo.
-
-Latest stable WireGuard release from Arch Linux repo.
-
-## Usage
-
-```text
-docker run -d \
-
-    --cap-add=NET_ADMIN \
-    -p 8080:8080 \
-    -p 8118:8118 \
-    -p 9118:9118 \
-    -p 58946:58946 \
-    -p 58946:58946/udp \
-    --name=<container name> \
-    -v <path for data files>:/data \
-    -v <path for config files>:/config \
-    -v /etc/localtime:/etc/localtime:ro \
-    -e VPN_ENABLED=<yes|no> \
-    -e VPN_USER=<vpn username> \
-    -e VPN_PASS=<vpn password> \
-    -e VPN_PROV=<pia|airvpn|protonvpn|custom> \
-    -e VPN_CLIENT=<openvpn|wireguard> \
-    -e VPN_OPTIONS=<additional openvpn cli options> \
-    -e ENABLE_STARTUP_SCRIPTS=<yes|no> \
-    -e ENABLE_PRIVOXY=<yes|no> \
-    -e STRICT_PORT_FORWARD=<yes|no> \
-    -e USERSPACE_WIREGUARD=<yes|no> \
-    -e ENABLE_SOCKS=<yes|no> \
-    -e SOCKS_USER=<socks username> \
-    -e SOCKS_PASS=<socks password> \
-    -e LAN_NETWORK=<lan ipv4 network>/<cidr notation> \
-    -e NAME_SERVERS=<name server ip(s)> \
-    -e VPN_INPUT_PORTS=<port number(s)> \
-    -e VPN_OUTPUT_PORTS=<port number(s)> \
-    -e DEBUG=<true|false> \
-    -e WEBUI_PORT=<port for web interfance> \
-    -e HEALTHCHECK_COMMAND=<command> \
-    -e HEALTHCHECK_ACTION=<action> \
-    -e HEALTHCHECK_HOSTNAME=<hostname> \
-    -e UMASK=<umask for created files> \
-    -e PUID=<uid for user> \
-    -e PGID=<gid for user> \
-
-    binhex/arch-qbittorrentvpn
-
+```yaml
+services:
+  qbittorrentvpn:
+    image: ghcr.io/voc0der/arch-qbittorrentvpn:latest
+    container_name: qbittorrentvpn
+    privileged: true
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    ports:
+      - 8080:8080
+    volumes:
+      - ./config:/config
+      - /path/to/downloads:/data
+    environment:
+      - VPN_PROV=pia
+      - VPN_CLIENT=wireguard
+      - VPN_USER=p1234567
+      - VPN_PASS=your-pia-password
+      - LAN_NETWORK=192.168.1.0/24
+      - PUID=1000
+      - PGID=1000
+    restart: unless-stopped
 ```
 
-Please replace all user variables in the above command defined by <> with the
-correct values.
+Open `http://<host>:8080` and sign in as `admin`. Until you set a password, qBittorrent writes a temporary one to `/config/supervisord.log` at each start.
 
-## Access qBittorrent (web ui)
+### VPN only
 
-`http://<host ip>:8080/`
+With `ENABLE_QBITTORRENT=no` nothing but the VPN runs. Other containers join its network with `network_mode: service:<name>`, so all of their traffic goes through the tunnel and the kill switch. Publish their ports on the VPN container and list them in `VPN_INPUT_PORTS`.
 
-Username:- `admin`
+```yaml
+services:
+  vpn:
+    image: ghcr.io/voc0der/arch-qbittorrentvpn:latest
+    privileged: true
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    ports:
+      - 9696:9696
+    volumes:
+      - ./vpn:/config
+    environment:
+      - ENABLE_QBITTORRENT=no
+      - VPN_PROV=pia
+      - VPN_CLIENT=wireguard
+      - VPN_USER=p1234567
+      - VPN_PASS=your-pia-password
+      - LAN_NETWORK=192.168.1.0/24
+      - VPN_INPUT_PORTS=9696
+    restart: unless-stopped
 
-Password:- randomly generated, password shown in `/config/supervisord.log`
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    network_mode: service:vpn
+    depends_on:
+      - vpn
+    volumes:
+      - ./prowlarr:/config
+    restart: unless-stopped
+```
 
-## Access Privoxy
+> [!NOTE]
+> qBittorrent accepts unauthenticated requests from localhost, which the container needs to set the forwarded port through its API. Any container sharing qBittorrent's network counts as localhost, so only put containers you trust there.
 
-`http://<host ip>:8118`
+### VPN config files
 
-## Access microsocks
+**WireGuard** needs `privileged: true` and the `src_valid_mark` sysctl, as in the examples.
 
-`<host ip>:9118`
+- **PIA:** the config is generated on first start at `/config/wireguard/wg0.conf`, connecting to `nl-amsterdam.privacy.network`. To change region, edit its `Endpoint` line, choosing a region that supports port forwarding.
+- **Other providers:** put the `.conf` from your provider in `/config/wireguard/`. Any name works; it is renamed to `wg0.conf`.
 
-default credentials: admin/socks
+**OpenVPN** needs `cap_add: [NET_ADMIN]` instead of `privileged`. Put a single `.ovpn` file in `/config/openvpn/`, along with any certificates it references. PIA's are in [openvpn.zip](https://www.privateinternetaccess.com/openvpn/openvpn.zip).
 
-## PIA example
+## Configuration
+
+### VPN
+
+- **VPN_ENABLED** — `no` runs without the tunnel or the kill switch (default: `yes`)
+- **VPN_PROV** — `pia`, `protonvpn`, `airvpn` or `custom` (required)
+- **VPN_CLIENT** — `wireguard` or `openvpn` (default: `openvpn`)
+- **VPN_USER** / **VPN_PASS** — provider credentials. PIA uses them to generate the WireGuard config and to forward a port. ProtonVPN only forwards a port when the username ends in `+pmp`
+- **LAN_NETWORK** — your LAN in CIDR form, comma separated for more than one, e.g. `192.168.1.0/24`. Traffic to these networks bypasses the tunnel, which is how replies reach you (required)
+- **NAME_SERVERS** — DNS servers, comma separated (default: `1.1.1.1,1.0.0.1`)
+- **STRICT_PORT_FORWARD** — `no` skips requesting a forwarded port from PIA or ProtonVPN (default: `yes`)
+- **VPN_INPUT_PORTS** — ports of containers sharing this network that should accept connections from outside it, e.g. a web UI. Do **not** put the VPN's forwarded port here: ports listed here are routed outside the tunnel, so it would expose your real IP
+- **VPN_OUTPUT_PORTS** — ports on `LAN_NETWORK` that containers in this network may connect to, e.g. a local indexer. The kill switch blocks the rest
+- **VPN_OPTIONS** — extra OpenVPN command-line options
+- **USERSPACE_WIREGUARD** — `yes` uses boringtun instead of the kernel's WireGuard, for hosts without the module (default: `no`)
+
+### qBittorrent
+
+- **ENABLE_QBITTORRENT** — `no` runs only the VPN (default: `yes`)
+- **WEBUI_PORT** — port the WebUI listens on inside the container and that the kill switch lets in (default: `8080`)
+
+### Container
+
+- **PUID** / **PGID** — user and group that own `/config` (default: `99` / `100`)
+- **UMASK** — umask for files the apps create (default: `000`)
+- **ENABLE_STARTUP_SCRIPTS** — `yes` runs every `*.sh` in `/config/qbittorrentvpn/scripts/` at startup, before the VPN comes up (default: `no`)
+- **DEBUG** — `true` logs more detail (default: `false`)
+
+### Paths
+
+- `/config` — qBittorrent's profile (`qBittorrent/`), the VPN configs (`openvpn/`, `wireguard/`) and `supervisord.log`
+- `/data` — downloads
+
+## Changes from binhex
+
+- **One image.** The VPN layer binhex shipped as `arch-int-vpn` is built in, so nothing depends on the archived VPN images, which binhex removes on 1 March 2027. It builds on [binhex/arch-base](https://github.com/binhex/arch-base), which binhex still maintains for the non-VPN images.
+- **No Privoxy or microsocks.** `ENABLE_PRIVOXY`, `ENABLE_SOCKS`, `SOCKS_USER`, `SOCKS_PASS` and ports 8118/9118 are gone; setting them does nothing.
+- **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
+- **qBittorrent 5.3** config layout: HTTPS detection and localhost auth.
+- **Published to GHCR** for amd64 and arm64, and rebuilt daily whenever the Arch repos have a new qBittorrent.
+
+## Building
 
 ```bash
-docker run -d \
-    --cap-add=NET_ADMIN \
-    -p 8080:8080 \
-    -p 8118:8118 \
-    -p 9118:9118 \
-    -p 58946:58946 \
-    -p 58946:58946/udp \
-    --name=qbittorrentvpn \
-    -v /root/docker/data:/data \
-    -v /root/docker/config:/config \
-    -v /etc/localtime:/etc/localtime:ro \
-    -e VPN_ENABLED=yes \
-    -e VPN_USER=myusername \
-    -e VPN_PASS=mypassword \
-    -e VPN_PROV=pia \
-    -e VPN_CLIENT=openvpn \
-    -e ENABLE_STARTUP_SCRIPTS=no \
-    -e ENABLE_PRIVOXY=yes \
-    -e STRICT_PORT_FORWARD=yes \
-    -e USERSPACE_WIREGUARD=no \
-    -e ENABLE_SOCKS=yes \
-    -e SOCKS_USER=admin \
-    -e SOCKS_PASS=socks \
-    -e LAN_NETWORK=192.168.1.0/24 \
-    -e NAME_SERVERS=1.1.1.1,1.0.0.1 \
-    -e VPN_INPUT_PORTS=1234 \
-    -e VPN_OUTPUT_PORTS=5678 \
-    -e DEBUG=false \
-    -e WEBUI_PORT=8080 \
-    -e UMASK=000 \
-    -e PUID=0 \
-    -e PGID=0 \
-    binhex/arch-qbittorrentvpn
+docker buildx build --build-arg APPNAME=qbittorrentvpn --build-arg RELEASETAG=dev -t arch-qbittorrentvpn:dev .
 ```
 
-## OpenVPN
+## License
 
-Please note this Docker image does not include the required OpenVPN
-configuration file and certificates. These will typically be downloaded from
-your VPN providers website (look for OpenVPN configuration files), and generally
-are zipped.
-
-PIA users - The URL to download the OpenVPN configuration files and certs is:-
-
-[PIA OpenVPN configuration](https://www.privateinternetaccess.com/openvpn/openvpn.zip)
-
-Once you have downloaded the zip (normally a zip as they contain multiple ovpn
-files) then extract it to /config/openvpn/ folder (if that folder doesn't exist
-then start and stop the docker container to force the creation of the folder).
-
-If there are multiple ovpn files then please delete the ones you don't want to
-use (normally filename follows location of the endpoint) leaving just a single
-ovpn file and the certificates referenced in the ovpn file (certificates will
-normally have a crt and/or pem extension).
-
-## WireGuard
-
-If you wish to use WireGuard (defined via 'VPN_CLIENT' env var value ) then due
-to the enhanced security and kernel integration WireGuard will require the
-container to be defined with privileged permissions and sysctl support, so
-please ensure you change the following docker options:-
-
-from
-
-``` bash
-
-    --cap-add=NET_ADMIN \
-
-```
-
-to
-
-``` bash
-
-    --sysctl="net.ipv4.conf.all.src_valid_mark=1" \
-    --privileged=true \
-
-```
-
-**PIA users** - The WireGuard configuration file will be auto generated and will
-be stored in ```/config/wireguard/wg0.conf``` AFTER the first run, if you wish
-to change the endpoint you are connecting to then change the ```Endpoint``` line
-in the config file (default is Netherlands).
-
-**Other users** - Please download your WireGuard configuration file from your
-VPN provider, start and stop the container to generate the folder
-```/config/wireguard/``` and then place your WireGuard configuration file in
-there.
-
-## Notes
-
-Due to Google and OpenDNS supporting EDNS Client Subnet it is recommended NOT to
-use either of these NS providers.
-The list of default NS providers in the above example(s) is as follows:-
-
-84.200.x.x = DNS Watch
-
-37.235.x.x = FreeDNS
-
-1.x.x.x = Cloudflare
-
----
-
-### IMPORTANT
-
-Please note `VPN_INPUT_PORTS` is **NOT** to define the incoming port for the
-VPN, this environment variable is used to define port(s) you want to allow in to
-the VPN network when network binding multiple containers together, configuring
-this incorrectly with the VPN provider assigned incoming port COULD result in IP
-leakage, you have been warned!.
-
----
-
-User ID (PUID) and Group ID (PGID) can be found by issuing the following command
-for the user you want to run the container as:-
-
-`id <username>`
-
----
-
-Due to issues with CSRF and port mapping, should you require to alter the port
-for the webui you need to change both sides of the -p 8080 switch AND set the
-WEBUI_PORT variable to the new port.
-
-For example, to set the port to 8090 you need to set:-
-
-```bash
-
-    -p 8090:8090 \
-```
-
-and
-
-```bash
-
-    -e WEBUI_PORT=8090 \
-```
-
----
-
-If you appreciate my work, then please consider buying me a beer  :D
-
-[![PayPal donation](https://www.paypal.com/en_US/i/btn/btn_donate_SM.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=MM5E27UX6AUU4)
-
-[Documentation](https://github.com/binhex/documentation) | [Support forum](https://forums.unraid.net/topic/75539-support-binhex-qbittorrentvpn/)
+[GPL-3.0](LICENSE), as upstream. Based on binhex's work.
