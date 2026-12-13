@@ -1200,36 +1200,61 @@ function ipv4_network_contains() {
 }
 
 # Returns 0 if every address in RULES, a comma separated list of VPN_INPUT or VPN_OUTPUT
-# entries, lies inside one of the networks in LAN_NETWORK. Entries for any address
-# (0.0.0.0) pass. NAME is the variable the entries come from, for the message logged at the
-# first one that does not.
+# entries, lies inside one of the networks in LAN_NETWORK or DOCKER_NETWORK. Entries for
+# any address (0.0.0.0) pass. NAME is the variable the entries come from, for the message
+# logged at the first one that does not.
 #
-# Usage: check_port_rules_in_lan NAME RULES LAN_NETWORK
+# Usage: check_port_rules_in_lan NAME RULES LAN_NETWORK [DOCKER_NETWORK]
 function check_port_rules_in_lan() {
 
 	local name="${1}"
 	local rules="${2}"
 	local lan_networks="${3}"
-	local rule lan_network inside
-	local -a rules_list lan_network_list
+	local docker_networks="${4:-}"
+	local rule network inside allowed
+	local -a rules_list network_list
 
 	IFS=',' read -ra rules_list <<< "${rules}"
-	IFS=',' read -ra lan_network_list <<< "${lan_networks}"
+	IFS=',' read -ra network_list <<< "${lan_networks}${docker_networks:+,${docker_networks}}"
 	for rule in "${rules_list[@]}"; do
 		parse_port_rule "${rule}" || return 1
 		[[ -z "${port_rule_address}" ]] && continue
 		inside=false
-		for lan_network in "${lan_network_list[@]}"; do
-			lan_network=$(echo "${lan_network}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-			if ipv4_network_contains "${lan_network}" "${port_rule_address}"; then
+		for network in "${network_list[@]}"; do
+			network=$(echo "${network}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+			[[ -z "${network}" ]] && continue
+			if ipv4_network_contains "${network}" "${port_rule_address}"; then
 				inside=true
 				break
 			fi
 		done
 		if [[ "${inside}" == false ]]; then
-			echo "[crit] ${name} entry '${rule}' is outside LAN_NETWORK '${lan_networks}'; an address in ${name} must be in it, or 0.0.0.0 for any" >&2
+			allowed="LAN_NETWORK '${lan_networks}'"
+			if [[ -n "${docker_networks}" ]]; then
+				allowed+=" and DOCKER_NETWORK '${docker_networks}'"
+			fi
+			echo "[crit] ${name} entry '${rule}' is outside ${allowed}; an address in ${name} must be in LAN_NETWORK, or for a docker network in DOCKER_NETWORK, or be 0.0.0.0 for any" >&2
 			return 1
 		fi
+	done
+
+}
+
+# Returns 0 if NETWORK is an IPv4 address or network in CIDR form, a.b.c.d[/n].
+#
+# Usage: is_ipv4_network NETWORK
+function is_ipv4_network() {
+
+	local octet
+	local -a octets
+
+	[[ "${1}" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3})(/([0-9]{1,2}))?$ ]] || return 1
+	if [[ -n "${BASH_REMATCH[4]}" ]] && (( 10#${BASH_REMATCH[4]} > 32 )); then
+		return 1
+	fi
+	IFS='.' read -ra octets <<< "${BASH_REMATCH[1]}"
+	for octet in "${octets[@]}"; do
+		(( 10#${octet} <= 255 )) || return 1
 	done
 
 }
