@@ -14,16 +14,6 @@ elif [[ "${APPLICATION}" == "deluge" ]]; then
 	incoming_ports_lan_array+=(58846)
 fi
 
-# if microsocks enabled then add port for microsocks to incoming ports lan array
-if [[ "${ENABLE_SOCKS}" == "yes" ]]; then
-	incoming_ports_lan_array+=(9118)
-fi
-
-# if privoxy enabled then add port for privoxy to  incoming ports lan array
-if [[ "${ENABLE_PRIVOXY}" == "yes" ]]; then
-	incoming_ports_lan_array+=(8118)
-fi
-
 # source in tools script
 # shellcheck source=../local/tools.sh
 source tools.sh

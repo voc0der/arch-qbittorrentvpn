@@ -18,7 +18,6 @@ while true; do
 
 	# reset triggers to negative values
 	qbittorrent_running="false"
-	privoxy_running="false"
 	ip_change="false"
 	qbittorrent_port_change="false"
 
@@ -49,60 +48,6 @@ while true; do
 
 				# mark as qbittorrent as running
 				qbittorrent_running="true"
-
-			fi
-
-			if [[ "${ENABLE_PRIVOXY}" == "yes" ]]; then
-
-				# check if privoxy is running, if not then skip shutdown of process
-				if ! pgrep -fa "/usr/bin/privoxy" > /dev/null; then
-
-					echo "[info] Privoxy not running"
-
-				else
-
-					# mark as privoxy as running
-					privoxy_running="true"
-
-				fi
-
-			fi
-
-			if [[ "${ENABLE_SOCKS}" == "yes" ]]; then
-
-				# get current bind ip for microsocks, if different to vpn_ip then kill
-				microsocks_current_bind_ip=$(pgrep -fa 'microsocks' | grep -o -P -m 1 '(?<=-b\s)[\d\.]+')
-
-				if [[ "${microsocks_current_bind_ip}" != "${vpn_ip}" ]]; then
-
-					echo "[info] Restarting microsocks due to change in vpn ip..."
-					pkill -SIGTERM "microsocks"
-
-					# run script to start microsocks
-					source /home/nobody/microsocks.sh
-
-				else
-
-					# check if microsocks is running, if not then skip shutdown of process
-					if ! pgrep -fa "/usr/local/bin/microsocks" > /dev/null; then
-
-						echo "[info] microsocks not running"
-
-					else
-
-						# mark microsocks as running
-						microsocks_running="true"
-
-					fi
-
-					if [[ "${microsocks_running}" == "false" ]]; then
-
-						# run script to start microsocks
-						source /home/nobody/microsocks.sh
-
-					fi
-
-				fi
 
 			fi
 
@@ -154,17 +99,6 @@ while true; do
 
 			fi
 
-			if [[ "${ENABLE_PRIVOXY}" == "yes" ]]; then
-
-				if [[ "${privoxy_running}" == "false" ]]; then
-
-					# run script to start privoxy
-					source /home/nobody/privoxy.sh
-
-				fi
-
-			fi
-
 		else
 
 			echo "[warn] VPN IP not detected, VPN tunnel maybe down"
@@ -180,34 +114,6 @@ while true; do
 
 			# run script to start qbittorrent
 			source /home/nobody/qbittorrent.sh
-
-		fi
-
-		if [[ "${ENABLE_PRIVOXY}" == "yes" ]]; then
-
-			# check if privoxy is running, if not then start via privoxy.sh
-			if ! pgrep -fa "/usr/bin/privoxy" > /dev/null; then
-
-				echo "[info] Privoxy not running"
-
-				# run script to start privoxy
-				source /home/nobody/privoxy.sh
-
-			fi
-
-		fi
-
-		if [[ "${ENABLE_SOCKS}" == "yes" ]]; then
-
-			# check if microsocks is running, if not then start via microsocks.sh
-			if ! pgrep -fa "/usr/local/bin/microsocks" > /dev/null; then
-
-				echo "[info] microsocks not running"
-
-				# run script to start microsocks
-				source /home/nobody/microsocks.sh
-
-			fi
 
 		fi
 

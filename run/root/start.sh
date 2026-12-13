@@ -183,7 +183,7 @@ else
 			insmod /lib/modules/iptable_mangle.ko
 			mangle_module_exit_code=$?
 			if [[ $mangle_module_exit_code != 0 ]]; then
-				echo "[warn] Unable to load iptable_mangle module, you will not be able to connect to the applications Web UI or Privoxy outside of your LAN"
+				echo "[warn] Unable to load iptable_mangle module, you will not be able to connect to the applications Web UI outside of your LAN"
 				echo "[info] unRAID/Ubuntu users: Please attempt to load the module by executing the following on your host: '/sbin/modprobe iptable_mangle'"
 				echo "[info] Synology users: Please attempt to load the module by executing the following on your host: 'insmod /lib/modules/iptable_mangle.ko'"
 			fi
