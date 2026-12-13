@@ -43,7 +43,7 @@ refresh.sh
 source upd.sh
 
 # define pacman packages, vpn first then app
-pacman_packages="base-devel rust kmod openvpn privoxy ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
+pacman_packages="base-devel rust kmod openvpn ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
 
 # install compiled packages using pacman
 if [[ -n "${pacman_packages}" ]]; then
@@ -53,14 +53,6 @@ if [[ -n "${pacman_packages}" ]]; then
 	fi
 	pacman -S --needed $pacman_packages --noconfirm
 fi
-
-# github release - microsocks
-####
-
-mkdir -p /tmp/compile
-
-# download and compile microsocks
-github.sh --install-path '/tmp/compile' --github-owner 'rofl0r' --github-repo 'microsocks' --query-type 'release' --compile-src 'make install'
 
 # cargo (rust) install - boringtun-cli
 ####
@@ -76,7 +68,7 @@ chmod +x /usr/local/bin/boringtun-cli
 ####
 
 # define comma separated list of paths
-install_paths="/etc/privoxy,/home/nobody"
+install_paths="/home/nobody"
 
 # split comma separated string into list for install paths
 IFS=',' read -ra install_paths_list <<< "${install_paths}"
@@ -502,45 +494,6 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		export ENABLE_STARTUP_SCRIPTS="no"
 	fi
 
-fi
-
-export ENABLE_SOCKS=$(echo "${ENABLE_SOCKS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ ! -z "${ENABLE_SOCKS}" ]]; then
-	echo "[info] ENABLE_SOCKS defined as '${ENABLE_SOCKS}'" | ts '%Y-%m-%d %H:%M:%.S'
-else
-	echo "[warn] ENABLE_SOCKS not defined (via -e ENABLE_SOCKS), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
-	export ENABLE_SOCKS="no"
-fi
-
-export ENABLE_PRIVOXY=$(echo "${ENABLE_PRIVOXY}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ ! -z "${ENABLE_PRIVOXY}" ]]; then
-	echo "[info] ENABLE_PRIVOXY defined as '${ENABLE_PRIVOXY}'" | ts '%Y-%m-%d %H:%M:%.S'
-else
-	echo "[warn] ENABLE_PRIVOXY not defined (via -e ENABLE_PRIVOXY), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
-	export ENABLE_PRIVOXY="no"
-fi
-
-if [[ "${ENABLE_SOCKS}" == "yes" ]]; then
-
-	export SOCKS_USER=$(echo "${SOCKS_USER}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${SOCKS_USER}" ]]; then
-		echo "[info] SOCKS_USER defined as '${SOCKS_USER}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[warn] SOCKS_USER not defined (via -e SOCKS_USER), disabling authentication for microsocks" | ts '%Y-%m-%d %H:%M:%.S'
-		export SOCKS_USER=""
-	fi
-
-	if [[ -n "${SOCKS_USER}" ]]; then
-
-		export SOCKS_PASS=$(echo "${SOCKS_PASS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${SOCKS_PASS}" ]]; then
-			echo "[info] SOCKS_PASS defined as '${SOCKS_PASS}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[warn] SOCKS_PASS not defined (via -e SOCKS_PASS), defaulting to 'socks'" | ts '%Y-%m-%d %H:%M:%.S'
-			export SOCKS_PASS="socks"
-		fi
-
-	fi
 fi
 
 EOF
