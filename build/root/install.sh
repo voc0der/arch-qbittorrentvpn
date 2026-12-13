@@ -86,6 +86,23 @@ chmod -R 775 ${install_paths}
 # everything that only they needed
 pacman -Rns --noconfirm base-devel rust
 
+# qt6-base, which qbittorrent-nox needs, depends on mesa for Qt's GUI modules, and mesa on
+# llvm-libs: some 220 MiB of GPU drivers in a headless image. qbittorrent-nox links only
+# Qt's core, network, sql and xml libraries and never loads them, so they are removed
+# despite the dependency (-dd). Installing something later that needs them, or upgrading
+# qt6-base, brings them back.
+gpu_packages=$(pacman -Qq mesa llvm-libs libglvnd 2> /dev/null || true)
+if [[ -n "${gpu_packages}" ]]; then
+	# shellcheck disable=SC2086 # a list of package names
+	pacman -Rdd --noconfirm ${gpu_packages}
+fi
+
+# and fail here, not at startup, if qbittorrent-nox ever does need them
+if ldd /usr/bin/qbittorrent-nox | grep 'not found'; then
+	echo "[crit] qbittorrent-nox is missing the libraries above, exiting build process..."
+	exit 1
+fi
+
 # and anything else nothing needs any more
 orphans=$(pacman -Qtdq || true)
 if [[ -n "${orphans}" ]]; then
