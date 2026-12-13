@@ -57,8 +57,9 @@ else
 		echo "[debug] Show name servers defined for container" ; cat /etc/resolv.conf
 
 		# iterate over array of remote servers
-		for index in "${!vpn_remote_server_list[@]}"; do
-			echo "[debug] Show name resolution for VPN endpoint ${vpn_remote_server_list[$index]}" ; drill -a "${vpn_remote_server_list[$index]}"
+		IFS=',' read -ra vpn_remote_server_list <<< "${VPN_REMOTE_SERVER}"
+		for vpn_remote_server_item in "${vpn_remote_server_list[@]}"; do
+			echo "[debug] Show name resolution for VPN endpoint ${vpn_remote_server_item}" ; drill -a "${vpn_remote_server_item}"
 		done
 
 		echo "[debug] Show contents of hosts file" ; cat /etc/hosts

@@ -1,0 +1,54 @@
+name: renovate
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  # Scheduled runs in this repository start hours late, and Renovate only merges while it is
+  # running. So it also runs when CI finishes on one of its branches, to merge a PR that just
+  # went green, and after every push to main, to rebase the PRs that push left behind.
+  push:
+    branches: [main]
+  # This only wakes Renovate: nothing from the run that finished is checked out or downloaded.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    # Every workflow that runs on pull requests, since Renovate merges only once all of them
+    # pass. A workflow renamed without updating this list stops triggering a run, silently.
+    workflows:
+      - Gitleaks
+      - publish ghcr image
+      - ShellCheck
+      - zizmor
+    types: [completed]
+    branches: ['renovate/**']
+  workflow_dispatch:
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    # A pull request from a fork can name its branch renovate/*, so only branches in this
+    # repository count.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # A GitHub App token rather than GITHUB_TOKEN: pull requests opened with GITHUB_TOKEN
+      # do not trigger workflows, so no checks would run and nothing could auto-merge.
+      # Only Renovate uses this app, so the token keeps all of the app's permissions; limit
+      # them in the app's settings. .github/zizmor.yml records this review.
+      - name: Get app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+
+      - name: Renovate
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ONBOARDING: 'false'

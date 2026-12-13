@@ -14,6 +14,9 @@
 # qbittorrent-nox.version label. Once a day the check job compares that label with
 # what the Arch and Arch Linux ARM repos carry now and rebuilds only if they differ.
 # Pushes always build; a manual run builds unless skip_if_current is ticked.
+#
+# A pull request that changes the image builds and smoke-tests it the same way on
+# both architectures, and stops there: nothing logs in to the registry or pushes.
 
 name: publish ghcr image
 
@@ -21,6 +24,15 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+    paths:
+      - Dockerfile
+      - build/**
+      - config/**
+      - run/**
+      - .github/workflows/publish-ghcr.yml
   # GitHub only runs schedules from the default branch, so this needs main to be it.
   schedule:
     - cron: '17 5 * * *'
@@ -36,7 +48,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces its build; builds of main run to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   APP_NAME: qbittorrentvpn
@@ -236,6 +249,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -243,6 +257,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push image by digest
+        if: github.event_name != 'pull_request'
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -257,6 +272,7 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
+        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
@@ -264,6 +280,7 @@ jobs:
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.arch }}
@@ -275,7 +292,7 @@ jobs:
     name: publish multi-arch tags
     needs: build
     # Explicit because a skipped check job further up would otherwise skip this one.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

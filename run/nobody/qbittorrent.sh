@@ -1,4 +1,5 @@
 #!/usr/bin/dumb-init /bin/bash
+# shellcheck shell=bash
 
 function edit_qbittorrent_config() {
 
@@ -63,17 +64,23 @@ function configure_incoming_port(){
 		curl -k -i -X POST -d "json={\"listen_port\": ${VPN_INCOMING_PORT}}" "${web_protocol}://localhost:${WEBUI_PORT}/api/v2/app/setPreferences" &> /dev/null
 
 		# set qbittorrent port to current vpn port (used when checking for changes on next run)s
+		# watchdog.sh sources this file and reads qbittorrent_port
+		# shellcheck disable=SC2034
 		qbittorrent_port="${VPN_INCOMING_PORT}"
 
 	fi
 
 	# set qbittorrent ip to current vpn ip (used when checking for changes on next run)
+	# watchdog.sh sources this file, sets vpn_ip and reads qbittorrent_ip
+	# shellcheck disable=SC2034,SC2154
 	qbittorrent_ip="${vpn_ip}"
 
 }
 
 function start() {
 
+	# set by watchdog.sh, which sources this file
+	# shellcheck disable=SC2154
 	if [[ "${qbittorrent_running}" == "false" ]]; then
 
 		# define destination file path for qbittorrent config file

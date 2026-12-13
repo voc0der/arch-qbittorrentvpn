@@ -42,9 +42,6 @@ multi_protocol_array=(tcp udp)
 # split comma separated string into array from LAN_NETWORK env variable
 IFS=',' read -ra lan_network_array <<< "${LAN_NETWORK}"
 
-# split comma separated string into array from VPN_REMOTE_PORT env var
-IFS=',' read -ra vpn_remote_port_array <<< "${VPN_REMOTE_PORT}"
-
 # ip route
 ###
 

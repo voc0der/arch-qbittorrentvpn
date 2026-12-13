@@ -163,7 +163,7 @@ function add_name_servers() {
 	fi
 
 	# remove all existing name servers inherited from host
-	> /etc/resolv.conf
+	: > /etc/resolv.conf
 
 	# process name servers in the list
 	for name_server_item in "${name_server_list[@]}"; do
