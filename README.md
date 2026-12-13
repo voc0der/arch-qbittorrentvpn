@@ -92,9 +92,13 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 - **LAN_NETWORK** — your LAN in CIDR form, comma separated for more than one, e.g. `192.168.1.0/24`. Traffic to these networks bypasses the tunnel, which is how replies reach you (required)
 - **NAME_SERVERS** — DNS servers, comma separated (default: `1.1.1.1,1.0.0.1`)
 - **STRICT_PORT_FORWARD** — `no` skips requesting a forwarded port from PIA or ProtonVPN (default: `yes`)
-- **VPN_INPUT_PORTS** — ports of containers sharing this network that should accept connections from outside it, e.g. a web UI. Do **not** put the VPN's forwarded port here: ports listed here are routed outside the tunnel, so it would expose your real IP
-- **VPN_OUTPUT_PORTS** — ports on `LAN_NETWORK` that containers in this network may connect to, e.g. a local indexer. The kill switch blocks the rest
+- **VPN_INPUT** — who may connect from outside the tunnel to this container or the containers sharing its network, e.g. to a web UI, as comma separated `address:port` entries such as `192.168.1.10:7878,192.168.1.0/24:8989`. The address is the client, a host or a network inside `LAN_NETWORK`; `0.0.0.0` lets any client in. A port can be a range, `6881-6889`, and an entry can end in `/tcp` or `/udp` (default: both). Do **not** put the VPN's forwarded port here: these ports are routed outside the tunnel, so it would expose your real IP
+- **VPN_INPUT_PORTS** — shorthand for `0.0.0.0:<port>` entries in `VPN_INPUT`, ports any client may connect to, e.g. `7878,8989`. Both can be set; they are merged
+- **VPN_OUTPUT** — what this container and the containers sharing its network may connect to outside the tunnel, e.g. a local indexer, as `address:port` entries such as `192.168.1.5:443`. The address is a host or a network inside `LAN_NETWORK`; `0.0.0.0` means anywhere in it. Ranges and `/tcp` or `/udp` work as in `VPN_INPUT` (default: `tcp`). The kill switch blocks the rest
+- **VPN_OUTPUT_PORTS** — shorthand for `0.0.0.0:<port>` entries in `VPN_OUTPUT`, ports open on every `LAN_NETWORK`, e.g. `443`. Both can be set; they are merged
 - **USERSPACE_WIREGUARD** — `yes` uses boringtun instead of the kernel's WireGuard, for hosts without the module (default: `no`)
+
+An entry in `VPN_INPUT` or `VPN_OUTPUT` that is malformed, or whose address is outside `LAN_NETWORK`, stops the container with an error naming it.
 
 ### qBittorrent
 

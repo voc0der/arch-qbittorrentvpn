@@ -411,15 +411,41 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		export VPN_INPUT_PORTS="${ADDITIONAL_PORTS}"
 	elif [[ ! -z "${VPN_INPUT_PORTS}" ]]; then
 		echo "[info] VPN_INPUT_PORTS defined as '${VPN_INPUT_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[info] VPN_INPUT_PORTS not defined (via -e VPN_INPUT_PORTS), skipping allow for custom incoming ports" | ts '%Y-%m-%d %H:%M:%.S'
 	fi
 
 	export VPN_OUTPUT_PORTS=$(echo "${VPN_OUTPUT_PORTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
 	if [[ ! -z "${VPN_OUTPUT_PORTS}" ]]; then
 		echo "[info] VPN_OUTPUT_PORTS defined as '${VPN_OUTPUT_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
+
+	# VPN_INPUT and VPN_OUTPUT take exact entries, [address[/prefix]:]port[-port][/protocol],
+	# where the address is who may connect in, or what may be connected to (parse_port_rule
+	# in tools.sh), and has to be inside LAN_NETWORK. The _PORTS variables are shorthand for
+	# 0.0.0.0:<port>, the full allowance, and are merged in. An entry that is malformed or
+	# outside LAN_NETWORK stops the container rather than leave a rule out.
+	# shellcheck source=local/tools.sh
+	source tools.sh
+	if ! VPN_INPUT=$(merge_port_rules VPN_INPUT "${VPN_INPUT}" "${VPN_INPUT_PORTS}" 2>&1); then
+		echo "${VPN_INPUT}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+	fi
+	if ! VPN_OUTPUT=$(merge_port_rules VPN_OUTPUT "${VPN_OUTPUT}" "${VPN_OUTPUT_PORTS}" 2>&1); then
+		echo "${VPN_OUTPUT}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+	fi
+	for name in VPN_INPUT VPN_OUTPUT; do
+		if ! lan_check=$(check_port_rules_in_lan "${name}" "${!name}" "${LAN_NETWORK}" 2>&1); then
+			echo "${lan_check}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+		fi
+	done
+	export VPN_INPUT VPN_OUTPUT
+	if [[ -n "${VPN_INPUT}" ]]; then
+		echo "[info] VPN_INPUT defined as '${VPN_INPUT}'" | ts '%Y-%m-%d %H:%M:%.S'
 	else
-		echo "[info] VPN_OUTPUT_PORTS not defined (via -e VPN_OUTPUT_PORTS), skipping allow for custom outgoing ports" | ts '%Y-%m-%d %H:%M:%.S'
+		echo "[info] VPN_INPUT not defined (via -e VPN_INPUT or VPN_INPUT_PORTS), skipping allow for custom incoming ports" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
+	if [[ -n "${VPN_OUTPUT}" ]]; then
+		echo "[info] VPN_OUTPUT defined as '${VPN_OUTPUT}'" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		echo "[info] VPN_OUTPUT not defined (via -e VPN_OUTPUT or VPN_OUTPUT_PORTS), skipping allow for custom outgoing ports" | ts '%Y-%m-%d %H:%M:%.S'
 	fi
 
 	export ENABLE_STARTUP_SCRIPTS=$(echo "${ENABLE_STARTUP_SCRIPTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')

@@ -1,14 +1,5 @@
 #!/bin/bash
 
-# initialise arrays for incoming ports
-incoming_ports_ext_array=()
-incoming_ports_lan_array=()
-
-# allow the qbittorrent web ui in from outside the vpn, only when qbittorrent runs
-if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
-	incoming_ports_ext_array+=("${WEBUI_PORT}")
-fi
-
 # source in tools script
 # shellcheck source=../local/tools.sh
 source tools.sh
@@ -16,28 +7,34 @@ source tools.sh
 # run function from tools.sh, this creates global var 'docker_networking' used below
 get_docker_networking
 
-# if vpn input ports specified then add to incoming ports external array
-if [[ -n "${VPN_INPUT_PORTS}" ]]; then
+# What may pass outside the tunnel, as VPN_INPUT and VPN_OUTPUT entries, which init.sh has
+# merged with the _PORTS variables and checked (parse_port_rule in tools.sh). An entry's
+# address is the far end, inside LAN_NETWORK; one without an address is for any client
+# (input) or every LAN_NETWORK (output). Without a protocol, input entries allow tcp and
+# udp, and output entries tcp, as the _PORTS variables always have.
+input_rules=()
 
-	# split comma separated string into array from VPN_INPUT_PORTS env variable
-	IFS=',' read -ra vpn_input_ports_array <<< "${VPN_INPUT_PORTS}"
+# set by parse_port_rule, for each entry in turn
+port_rule_address=''
+port_rule_port=''
+port_rule_protocol=''
 
-	# merge both arrays
-	incoming_ports_ext_array=("${incoming_ports_ext_array[@]}" "${vpn_input_ports_array[@]}")
-
+# allow the qbittorrent web ui in from outside the vpn, only when qbittorrent runs
+if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
+	input_rules+=("0.0.0.0:${WEBUI_PORT}")
 fi
+
+# VPN_INPUT, less any entry the web ui's already is
+IFS=',' read -ra vpn_input_rules <<< "${VPN_INPUT}"
+for rule in "${vpn_input_rules[@]}"; do
+	if [[ " ${input_rules[*]} " != *" ${rule} "* ]]; then
+		input_rules+=("${rule}")
+	fi
+done
+IFS=',' read -ra output_rules <<< "${VPN_OUTPUT}"
 
 # convert list of ip's back into an array (cannot export arrays in bash)
 IFS=' ' read -ra vpn_remote_ip_array <<< "${VPN_REMOTE_IP_LIST}"
-
-# if vpn output ports specified then add to outbound ports lan array
-if [[ -n "${VPN_OUTPUT_PORTS}" ]]; then
-	# split comma separated string into array from VPN_OUTPUT_PORTS env variable
-	IFS=',' read -ra outgoing_ports_lan_array <<< "${VPN_OUTPUT_PORTS}"
-fi
-
-# array for both protocols
-multi_protocol_array=(tcp udp)
 
 # split comma separated string into array from LAN_NETWORK env variable
 IFS=',' read -ra lan_network_array <<< "${LAN_NETWORK}"
@@ -82,23 +79,19 @@ else
 	iptable_mangle_exit_code=1
 fi
 
+# routing table for replies from the input ports
+input_reply_table=100
+
 if [[ "${iptable_mangle_exit_code}" == 0 ]]; then
 
 	echo "[info] iptable_mangle support detected, adding fwmark for tables"
 
-	mark=0
-	# required as path did not exist in latest tarball (20/09/2023)
-	mkdir -p '/etc/iproute2'
-
-	# setup route for application using set-mark to route traffic to lan
-	for incoming_ports_ext_item in "${incoming_ports_ext_array[@]}"; do
-
-		mark=$((mark+1))
-		echo "${incoming_ports_ext_item}    ${incoming_ports_ext_item}_${APPLICATION}" >> '/etc/iproute2/rt_tables'
-		ip rule add fwmark "${mark}" table "${incoming_ports_ext_item}_${APPLICATION}"
-		ip route add default via "${default_gateway_ip}" table "${incoming_ports_ext_item}_${APPLICATION}"
-
-	done
+	# replies from the input ports (marked below) go back out the docker network, by a
+	# table whose default route is the docker gateway, rather than into the tunnel
+	if (( ${#input_rules[@]} > 0 )); then
+		ip rule add fwmark 1 table "${input_reply_table}"
+		ip route add default via "${default_gateway_ip}" table "${input_reply_table}"
+	fi
 
 fi
 
@@ -136,45 +129,49 @@ for docker_network in ${DOCKER_NETWORKING}; do
 
 	# read in DOCKER_NETWORKING from tools.sh
 	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
+	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
 
-	for incoming_ports_ext_item in "${incoming_ports_ext_array[@]}"; do
+	# VPN_INPUT: connections in to containers in the vpn network, from the entry's address
+	# or from any, and the replies back out
+	for rule in "${input_rules[@]}"; do
 
-		for vpn_remote_protocol_item in "${multi_protocol_array[@]}"; do
+		parse_port_rule "${rule}" || continue
+		IFS=' ' read -ra protocols <<< "${port_rule_protocol:-tcp udp}"
+		from=() to=()
+		if [[ -n "${port_rule_address}" ]]; then
+			from=(-s "${port_rule_address}")
+			to=(-d "${port_rule_address}")
+		fi
 
-			# allows communication from any ip (ext or lan) to containers running in vpn network on specific ports
-			iptables -A INPUT -i "${docker_interface}" -p "${vpn_remote_protocol_item}" --dport "${incoming_ports_ext_item}" -j ACCEPT
-
+		for protocol in "${protocols[@]}"; do
+			iptables -A INPUT -i "${docker_interface}" "${from[@]}" -p "${protocol}" --dport "${port_rule_port/-/:}" -j ACCEPT
+			# return rule
+			iptables -A OUTPUT -o "${docker_interface}" "${to[@]}" -p "${protocol}" --sport "${port_rule_port/-/:}" -j ACCEPT
 		done
 
 	done
 
-done
+	# VPN_OUTPUT: connections out from containers in the vpn network to the entry's address
+	# on the lan, or to every lan network, and the replies back in
+	for rule in "${output_rules[@]}"; do
 
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
+		parse_port_rule "${rule}" || continue
+		IFS=' ' read -ra protocols <<< "${port_rule_protocol:-tcp}"
+		if [[ -n "${port_rule_address}" ]]; then
+			targets=("${port_rule_address}")
+		else
+			targets=()
+			for lan_network_item in "${lan_network_array[@]}"; do
+				targets+=("$(echo "${lan_network_item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')")
+			done
+		fi
 
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
-
-	# process lan networks in the array
-	for lan_network_item in "${lan_network_array[@]}"; do
-
-		# strip whitespace from start and end of lan_network_item
-		lan_network_item=$(echo "${lan_network_item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-
-		for incoming_ports_lan_item in "${incoming_ports_lan_array[@]}"; do
-
-			# allows communication from lan ip to containers running in vpn network on specific ports
-			iptables -A INPUT -i "${docker_interface}" -s "${lan_network_item}" -d "${docker_network_cidr}" -p tcp --dport "${incoming_ports_lan_item}" -j ACCEPT
-
-		done
-
-		for outgoing_ports_lan_item in "${outgoing_ports_lan_array[@]}"; do
-
-			# return rule
-			iptables -A INPUT -i "${docker_interface}" -s "${lan_network_item}" -d "${docker_network_cidr}" -p tcp --sport "${outgoing_ports_lan_item}" -j ACCEPT
-
+		for target in "${targets[@]}"; do
+			for protocol in "${protocols[@]}"; do
+				iptables -A OUTPUT -o "${docker_interface}" -s "${docker_network_cidr}" -d "${target}" -p "${protocol}" --dport "${port_rule_port/-/:}" -j ACCEPT
+				# return rule
+				iptables -A INPUT -i "${docker_interface}" -s "${target}" -d "${docker_network_cidr}" -p "${protocol}" --sport "${port_rule_port/-/:}" -j ACCEPT
+			done
 		done
 
 	done
@@ -227,70 +224,21 @@ for docker_network in ${DOCKER_NETWORKING}; do
 
 done
 
-# if iptable mangle is available (kernel module) then use mark
+# if iptable mangle is available (kernel module) then mark the replies from the input
+# ports, once per port, for the routing table set up above. tcp only, as it always was
 if [[ "${iptable_mangle_exit_code}" == 0 ]]; then
 
-	mark=0
+	marked_ports=' '
+	for rule in "${input_rules[@]}"; do
 
-	for incoming_ports_ext_item in "${incoming_ports_ext_array[@]}"; do
-
-		mark=$((mark+1))
-		# accept output from application - used for external access
-		iptables -t mangle -A OUTPUT -p tcp --sport "${incoming_ports_ext_item}" -j MARK --set-mark "${mark}"
+		parse_port_rule "${rule}" || continue
+		[[ "${port_rule_protocol}" == "udp" || "${marked_ports}" == *" ${port_rule_port} "* ]] && continue
+		marked_ports+="${port_rule_port} "
+		iptables -t mangle -A OUTPUT -p tcp --sport "${port_rule_port/-/:}" -j MARK --set-mark 1
 
 	done
 
 fi
-
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
-
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-
-	for incoming_ports_ext_item in "${incoming_ports_ext_array[@]}"; do
-
-		for vpn_remote_protocol_item in "${multi_protocol_array[@]}"; do
-
-			# return rule
-			iptables -A OUTPUT -o "${docker_interface}" -p "${vpn_remote_protocol_item}" --sport "${incoming_ports_ext_item}" -j ACCEPT
-
-		done
-
-	done
-
-done
-
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
-
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
-
-	# process lan networks in the array
-	for lan_network_item in "${lan_network_array[@]}"; do
-
-		# strip whitespace from start and end of lan_network_item
-		lan_network_item=$(echo "${lan_network_item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-
-		for incoming_ports_lan_item in "${incoming_ports_lan_array[@]}"; do
-
-			# return rule
-			iptables -A OUTPUT -o "${docker_interface}" -s "${docker_network_cidr}" -d "${lan_network_item}" -p tcp --sport "${incoming_ports_lan_item}" -j ACCEPT
-
-		done
-
-		for outgoing_ports_lan_item in "${outgoing_ports_lan_array[@]}"; do
-
-			# allows communication from vpn network to containers running in lan network on specific ports
-			iptables -A OUTPUT -o "${docker_interface}" -s "${docker_network_cidr}" -d "${lan_network_item}" -p tcp --dport "${outgoing_ports_lan_item}" -j ACCEPT
-
-		done
-
-	done
-
-done
 
 # accept output for icmp (ping)
 iptables -A OUTPUT -p icmp --icmp-type echo-request -j ACCEPT
