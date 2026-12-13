@@ -5,7 +5,7 @@
 # source in various tools
 source tools.sh
 
-# blocking function, will wait for valid ip address assigned to tun0/tap0 (port written to file /tmp/getvpnip)
+# blocking function, will wait for valid ip address assigned to wg0 (port written to file /tmp/getvpnip)
 get_vpn_gateway_ip
 
 # blocking function, will wait for name resolution to be operational (will write to /tmp/dnsfailure if failure)

@@ -62,7 +62,7 @@ refresh.sh
 source upd.sh
 
 # define pacman packages, vpn first then app
-pacman_packages="base-devel rust kmod openvpn ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
+pacman_packages="base-devel rust kmod ipcalc wireguard-tools libnatpmp ldns iptables qbittorrent-nox python geoip"
 
 # install packages using pacman (upd.sh has already synced and upgraded the system)
 pacman -S --needed $pacman_packages --noconfirm
@@ -147,14 +147,14 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 	# the restart of the containers sharing the network if the vpn container is restarted.
 	nohup nc -l -s 127.0.0.1 -p 1234 -k &>> '/tmp/nc_listen.log' &
 
-	# get values from env vars as defined by user
-	export VPN_CLIENT=$(echo "${VPN_CLIENT}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-	if [[ ! -z "${VPN_CLIENT}" ]]; then
-		echo "[info] VPN_CLIENT defined as '${VPN_CLIENT}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		echo "[warn] VPN_CLIENT not defined (via -e VPN_CLIENT), defaulting to 'openvpn'" | ts '%Y-%m-%d %H:%M:%.S'
-		export VPN_CLIENT="openvpn"
+	# wireguard is the only vpn client, openvpn was removed. VPN_CLIENT is optional and is
+	# checked so a leftover VPN_CLIENT=openvpn fails here instead of quietly switching client.
+	export VPN_CLIENT=$(echo "${VPN_CLIENT,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+	if [[ -n "${VPN_CLIENT}" && "${VPN_CLIENT}" != "wireguard" ]]; then
+		echo "[crit] VPN_CLIENT defined as '${VPN_CLIENT}', only 'wireguard' is supported (OpenVPN was removed), exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 	fi
+	echo "[info] VPN_CLIENT defined as 'wireguard'" | ts '%Y-%m-%d %H:%M:%.S'
+	export VPN_CLIENT="wireguard"
 
 	# get values from env vars as defined by user
 	export VPN_PROV=$(echo "${VPN_PROV}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
@@ -164,235 +164,110 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		echo "[crit] VPN_PROV not defined,(via -e VPN_PROV), exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 	fi
 
-	if [[ "${VPN_CLIENT}" == "wireguard" ]]; then
+	# create directory to store wireguard config files
+	mkdir -p /config/wireguard
 
-		# create directory to store wireguard config files
-		mkdir -p /config/wireguard
+	# set perms and owner for files in /config/wireguard directory
+	set +e
+	chown -R "${PUID}":"${PGID}" "/config/wireguard" &> /dev/null
+	exit_code_chown=$?
+	chmod -R 775 "/config/wireguard" &> /dev/null
+	exit_code_chmod=$?
+	set -e
 
-		# set perms and owner for files in /config/wireguard directory
-		set +e
-		chown -R "${PUID}":"${PGID}" "/config/wireguard" &> /dev/null
-		exit_code_chown=$?
-		chmod -R 775 "/config/wireguard" &> /dev/null
-		exit_code_chmod=$?
-		set -e
+	if (( ${exit_code_chown} != 0 || ${exit_code_chmod} != 0 )); then
+		echo "[warn] Unable to chown/chmod /config/wireguard/, assuming SMB mountpoint" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
 
-		if (( ${exit_code_chown} != 0 || ${exit_code_chmod} != 0 )); then
-			echo "[warn] Unable to chown/chmod /config/wireguard/, assuming SMB mountpoint" | ts '%Y-%m-%d %H:%M:%.S'
-		fi
+	# force removal of mac os resource fork files in wireguard folder
+	rm -rf /config/wireguard/._*.conf
 
-		# force removal of mac os resource fork files in wireguard folder
-		rm -rf /config/wireguard/._*.conf
+	# wildcard search for wireguard config files (match on first result)
+	vpn_config_path=$(find /config/wireguard -maxdepth 1 -name "*.conf" -print -quit)
 
-		# wildcard search for wireguard config files (match on first result)
-		vpn_config_path=$(find /config/wireguard -maxdepth 1 -name "*.conf" -print -quit)
+	if [[ -z "${vpn_config_path}" ]]; then
 
-		if [[ -z "${vpn_config_path}" ]]; then
+		if [[ "${VPN_PROV}" == "pia" ]]; then
 
-			if [[ "${VPN_PROV}" == "pia" ]]; then
+			# if conf file not found in /config/wireguard then set defaults, wireguard config
+			# file for pia will be dynamically generated and visible on next startup
 
-				# if conf file not found in /config/wireguard then set defaults, wireguard config
-				# file for pia will be dynamically generated and visible on next startup
+			echo "[info] VPN_CONFIG not defined (wireguard config doesnt file exists), defaulting to '/config/wireguard/wg0.conf'" | ts '%Y-%m-%d %H:%M:%.S'
+			export VPN_CONFIG="/config/wireguard/wg0.conf"
 
-				echo "[info] VPN_CONFIG not defined (wireguard config doesnt file exists), defaulting to '/config/wireguard/wg0.conf'" | ts '%Y-%m-%d %H:%M:%.S'
-				export VPN_CONFIG="/config/wireguard/wg0.conf"
+			echo "[info] VPN_REMOTE_SERVER not defined (wireguard config doesnt file exists), defaulting to 'nl-amsterdam.privacy.network'" | ts '%Y-%m-%d %H:%M:%.S'
+			export VPN_REMOTE_SERVER="nl-amsterdam.privacy.network"
 
-				echo "[info] VPN_REMOTE_SERVER not defined (wireguard config doesnt file exists), defaulting to 'nl-amsterdam.privacy.network'" | ts '%Y-%m-%d %H:%M:%.S'
-				export VPN_REMOTE_SERVER="nl-amsterdam.privacy.network"
-
-				echo "[info] VPN_REMOTE_PORT not defined (wireguard config file doesnt exists), defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
-				export VPN_REMOTE_PORT="1337"
-
-			else
-
-				# if conf file not found in /config/wireguard and provider is not pia then exit
-				echo "[crit] No WireGuard config file located in /config/wireguard/ (conf extension), please download from your VPN provider and then restart this container, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-
-			fi
+			echo "[info] VPN_REMOTE_PORT not defined (wireguard config file doesnt exists), defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
+			export VPN_REMOTE_PORT="1337"
 
 		else
 
-			# rename wireguard config file to prevent issues with spaces and other illegal characters for device
-			export  VPN_CONFIG="/config/wireguard/wg0.conf"
-			if [[ $(basename "${vpn_config_path}") != wg0.conf ]]; then
-				mv "${vpn_config_path}" "${VPN_CONFIG}"
-			fi
-			echo "[info] WireGuard config file (conf extension) is located at ${VPN_CONFIG}" | ts '%Y-%m-%d %H:%M:%.S'
-
-			# convert CRLF (windows) to LF (unix) for wireguard conf file
-			dos2unix.sh "${VPN_CONFIG}"
-
-			# get endpoint line from wireguard config file
-			# note \K removes everything up to \K flag thus allowing variable lookbehind
-			export VPN_REMOTE_SERVER=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint(\s+)?=(\s+)?\K[^:]+' || true)
-			if [[ -z "${VPN_REMOTE_SERVER}" ]]; then
-				echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-				cat "${VPN_CONFIG}" && exit 1
-			else
-				echo "[info] VPN_REMOTE_SERVER defined as '${VPN_REMOTE_SERVER}'" | ts '%Y-%m-%d %H:%M:%.S'
-			fi
-
-			if [[ "${VPN_PROV}" == "pia" ]]; then
-
-				export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
-				if [[ -z "${VPN_REMOTE_PORT}" ]]; then
-					echo "[warn] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
-					export VPN_REMOTE_PORT="1337"
-				fi
-
-			else
-
-				export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
-				if [[ -z "${VPN_REMOTE_PORT}" ]]; then
-					echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-					cat "${VPN_CONFIG}" && exit 1
-				fi
-
-			fi
-			echo "[info] VPN_REMOTE_PORT defined as '${VPN_REMOTE_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
+			# if conf file not found in /config/wireguard and provider is not pia then exit
+			echo "[crit] No WireGuard config file located in /config/wireguard/ (conf extension), please download from your VPN provider and then restart this container, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 
 		fi
 
-		# device type (derived from the wireguard config filename without the file extesion) will always be wg0
-		# as we forceably rename the file
-		echo "[info] VPN_DEVICE_TYPE defined as 'wg0'" | ts '%Y-%m-%d %H:%M:%.S'
-		export VPN_DEVICE_TYPE="wg0"
+	else
 
-		# protocol for wireguard is always udp
-		echo "[info] VPN_REMOTE_PROTOCOL defined as 'udp'" | ts '%Y-%m-%d %H:%M:%.S'
-		export VPN_REMOTE_PROTOCOL="udp"
-
-		export USERSPACE_WIREGUARD=$(echo "${USERSPACE_WIREGUARD}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${USERSPACE_WIREGUARD}" ]]; then
-			echo "[info] USERSPACE_WIREGUARD defined as '${USERSPACE_WIREGUARD}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[info] USERSPACE_WIREGUARD not defined (via -e USERSPACE_WIREGUARD), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
-			export USERSPACE_WIREGUARD="no"
+		# rename wireguard config file to prevent issues with spaces and other illegal characters for device
+		export  VPN_CONFIG="/config/wireguard/wg0.conf"
+		if [[ $(basename "${vpn_config_path}") != wg0.conf ]]; then
+			mv "${vpn_config_path}" "${VPN_CONFIG}"
 		fi
+		echo "[info] WireGuard config file (conf extension) is located at ${VPN_CONFIG}" | ts '%Y-%m-%d %H:%M:%.S'
 
-	elif [[ "${VPN_CLIENT}" == "openvpn" ]]; then
-
-		# create directory to store openvpn config files
-		mkdir -p /config/openvpn
-
-		# set perms and owner for files in /config/openvpn directory
-		set +e
-		chown -R "${PUID}":"${PGID}" "/config/openvpn" &> /dev/null
-		exit_code_chown=$?
-		chmod -R 775 "/config/openvpn" &> /dev/null
-		exit_code_chmod=$?
-		set -e
-
-		if (( ${exit_code_chown} != 0 || ${exit_code_chmod} != 0 )); then
-			echo "[warn] Unable to chown/chmod /config/openvpn/, assuming SMB mountpoint" | ts '%Y-%m-%d %H:%M:%.S'
-		fi
-
-		# force removal of mac os resource fork files in ovpn folder
-		rm -rf /config/openvpn/._*.ovpn
-
-		# wildcard search for openvpn config files (match on first result)
-		export VPN_CONFIG=$(find /config/openvpn -maxdepth 1 -name "*.ovpn" -print -quit)
-
-		# if ovpn file not found in /config/openvpn then exit
-		if [[ -z "${VPN_CONFIG}" ]]; then
-			echo "[crit] No OpenVPN config file located in /config/openvpn/ (ovpn extension), please download from your VPN provider and then restart this container." | ts '%Y-%m-%d %H:%M:%.S'
-			echo "[info] Performing directory listing for '/config/openvpn/' before exiting..." | ts '%Y-%m-%d %H:%M:%.S'
-			ls -al '/config/openvpn' ; exit 1
-		fi
-
-		echo "[info] OpenVPN config file (ovpn extension) is located at ${VPN_CONFIG}" | ts '%Y-%m-%d %H:%M:%.S'
-
-		# convert CRLF (windows) to LF (unix) for ovpn
+		# convert CRLF (windows) to LF (unix) for wireguard conf file
 		dos2unix.sh "${VPN_CONFIG}"
 
-		# get all remote lines in ovpn file and save comma separated
-		vpn_remote_line=$(cat "${VPN_CONFIG}" | grep -P -o '(?<=^remote\s).*' | paste -s -d, - || true)
+		# get endpoint line from wireguard config file
+		# note \K removes everything up to \K flag thus allowing variable lookbehind
+		export VPN_REMOTE_SERVER=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint(\s+)?=(\s+)?\K[^:]+' || true)
+		if [[ -z "${VPN_REMOTE_SERVER}" ]]; then
+			echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
+			cat "${VPN_CONFIG}" && exit 1
+		else
+			echo "[info] VPN_REMOTE_SERVER defined as '${VPN_REMOTE_SERVER}'" | ts '%Y-%m-%d %H:%M:%.S'
+		fi
 
-		if [[ -n "${vpn_remote_line}" ]]; then
+		if [[ "${VPN_PROV}" == "pia" ]]; then
 
-			# if remote servers are legacy then log issue and exit
-			if [[ "${vpn_remote_line}" == *"privateinternetaccess.com"* ]]; then
-				echo "[crit] VPN configuration file '${VPN_CONFIG}' 'remote' line is referencing PIA legacy network which is now shutdown, see Q19. from the following link on how to switch to PIA 'next-gen':- https://github.com/binhex/documentation/blob/master/docker/faq/vpn.md exiting script..." | ts '%Y-%m-%d %H:%M:%.S'
-				exit 1
+			export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
+			if [[ -z "${VPN_REMOTE_PORT}" ]]; then
+				echo "[warn] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
+				export VPN_REMOTE_PORT="1337"
 			fi
 
-			# split comma separated string into list from vpn_remote_line variable
-			IFS=',' read -ra vpn_remote_line_list <<< "${vpn_remote_line}"
-
-			# process each remote line from ovpn file
-			for vpn_remote_line_item in "${vpn_remote_line_list[@]}"; do
-
-				# if remote line contains comments then remove
-				vpn_remote_line_item=$(echo "${vpn_remote_line_item}" | sed -r 's~\s?+#.*$~~g')
-
-				vpn_remote_server_cut=$(echo "${vpn_remote_line_item}" | cut -d " " -f1 || true)
-
-				if [[ -z "${vpn_remote_server_cut}" ]]; then
-					echo "[warn] VPN configuration file ${VPN_CONFIG} remote line is missing or malformed, skipping to next remote line..." | ts '%Y-%m-%d %H:%M:%.S'
-					continue
-				fi
-
-				vpn_remote_port_cut=$(cat "${VPN_CONFIG}" | grep -P -o '(?<=^port\s).*' || true)
-				if [[ -z "${vpn_remote_port_cut}" ]]; then
-					vpn_remote_port_cut=$(echo "${vpn_remote_line_item}" | cut -d " " -f2 | grep -P -o '^[\d]{2,5}$' || true)
-					if [[ -z "${vpn_remote_port_cut}" ]]; then
-						echo "[warn] VPN configuration file ${VPN_CONFIG} remote port is missing or malformed, assuming port '1194'" | ts '%Y-%m-%d %H:%M:%.S'
-						vpn_remote_port_cut="1194"
-					fi
-				fi
-
-				vpn_remote_protocol_cut=$(cat "${VPN_CONFIG}" | grep -P -o '(?<=^proto\s).*' || true)
-				if [[ -z "${vpn_remote_protocol_cut}" ]]; then
-					vpn_remote_protocol_cut=$(echo "${vpn_remote_line_item}" | cut -d " " -f3 || true)
-					if [[ -z "${vpn_remote_protocol_cut}" ]]; then
-						echo "[warn] VPN configuration file ${VPN_CONFIG} remote protocol is missing or malformed, assuming protocol 'udp'" | ts '%Y-%m-%d %H:%M:%.S'
-						vpn_remote_protocol_cut="udp"
-					fi
-				fi
-
-				if [[ "${vpn_remote_protocol_cut}" == "tcp" ]]; then
-					# if remote line contains old format 'tcp' then replace with newer 'tcp-client' format
-					vpn_remote_protocol_cut="tcp-client"
-				fi
-
-				vpn_remote_server+="${vpn_remote_server_cut},"
-				vpn_remote_port+="${vpn_remote_port_cut},"
-				vpn_remote_protocol+="${vpn_remote_protocol_cut},"
-
-			done
-
-			echo "[info] VPN remote server(s) defined as '${vpn_remote_server}'" | ts '%Y-%m-%d %H:%M:%.S'
-			echo "[info] VPN remote port(s) defined as '${vpn_remote_port}'" | ts '%Y-%m-%d %H:%M:%.S'
-			echo "[info] VPN remote protcol(s) defined as '${vpn_remote_protocol}'" | ts '%Y-%m-%d %H:%M:%.S'
-
-			export VPN_REMOTE_SERVER="${vpn_remote_server}"
-			export VPN_REMOTE_PORT="${vpn_remote_port}"
-			export VPN_REMOTE_PROTOCOL="${vpn_remote_protocol}"
-
 		else
 
-			echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain 'remote' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
-			cat "${VPN_CONFIG}" && exit 1
+			export VPN_REMOTE_PORT=$(cat "${VPN_CONFIG}" | grep -P -o '^Endpoint.*:\K\d+' || true)
+			if [[ -z "${VPN_REMOTE_PORT}" ]]; then
+				echo "[crit] VPN configuration file ${VPN_CONFIG} does not contain port on 'Endpoint' line, showing contents of file before exit..." | ts '%Y-%m-%d %H:%M:%.S'
+				cat "${VPN_CONFIG}" && exit 1
+			fi
 
 		fi
-
-		VPN_DEVICE_TYPE=$(cat "${VPN_CONFIG}" | grep -P -o -m 1 '(?<=^dev\s)[^\r\n\d]+' | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${VPN_DEVICE_TYPE}" ]]; then
-			export VPN_DEVICE_TYPE="${VPN_DEVICE_TYPE}0"
-			echo "[info] VPN_DEVICE_TYPE defined as '${VPN_DEVICE_TYPE}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[crit] VPN_DEVICE_TYPE not found in ${VPN_CONFIG}, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-		fi
-
-		export VPN_OPTIONS=$(echo "${VPN_OPTIONS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-		if [[ ! -z "${VPN_OPTIONS}" ]]; then
-			echo "[info] VPN_OPTIONS defined as '${VPN_OPTIONS}'" | ts '%Y-%m-%d %H:%M:%.S'
-		else
-			echo "[info] VPN_OPTIONS not defined (via -e VPN_OPTIONS)" | ts '%Y-%m-%d %H:%M:%.S'
-			export VPN_OPTIONS=""
-		fi
+		echo "[info] VPN_REMOTE_PORT defined as '${VPN_REMOTE_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
 
 	fi
+
+	# device type (derived from the wireguard config filename without the file extesion) will always be wg0
+	# as we forceably rename the file
+	echo "[info] VPN_DEVICE_TYPE defined as 'wg0'" | ts '%Y-%m-%d %H:%M:%.S'
+	export VPN_DEVICE_TYPE="wg0"
+
+	# protocol for wireguard is always udp
+	echo "[info] VPN_REMOTE_PROTOCOL defined as 'udp'" | ts '%Y-%m-%d %H:%M:%.S'
+	export VPN_REMOTE_PROTOCOL="udp"
+
+	export USERSPACE_WIREGUARD=$(echo "${USERSPACE_WIREGUARD}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+	if [[ ! -z "${USERSPACE_WIREGUARD}" ]]; then
+		echo "[info] USERSPACE_WIREGUARD defined as '${USERSPACE_WIREGUARD}'" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		echo "[info] USERSPACE_WIREGUARD not defined (via -e USERSPACE_WIREGUARD), defaulting to 'no'" | ts '%Y-%m-%d %H:%M:%.S'
+		export USERSPACE_WIREGUARD="no"
+	fi
+
 
 	export NAME_SERVERS=$(echo "${NAME_SERVERS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
 	if [[ ! -z "${NAME_SERVERS}" ]]; then
