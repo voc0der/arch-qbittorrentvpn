@@ -28,7 +28,8 @@ function pia_get_wireguard_config() {
 
 	# this is the gateway ip for wireguard, this is required in tools.sh, which is called
 	# as part of the wireguardup.sh.
-	export VPN_GATEWAY_IP=$(echo "$pia_wireguard_authentication_json" | jq -r '.server_vip')
+	VPN_GATEWAY_IP=$(echo "$pia_wireguard_authentication_json" | jq -r '.server_vip')
+	export VPN_GATEWAY_IP
 
 	if [[ "${DEBUG}" == "true" ]]; then
 
@@ -108,6 +109,8 @@ function watchdog() {
 				# read in associative array of endpint names and ip addresses from file created from function resolve_vpn_endpoints in tools.sh
 				source '/tmp/endpoints'
 
+				# vpn_remote_array comes from /tmp/endpoints
+				# shellcheck disable=SC2154
 				for i in "${!vpn_remote_array[@]}"; do
 
 					endpoint_name="${i}"

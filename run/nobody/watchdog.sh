@@ -1,4 +1,5 @@
 #!/usr/bin/dumb-init /bin/bash
+# shellcheck shell=bash
 
 # set default values for port and ip
 qbittorrent_port="6881"
