@@ -14,8 +14,9 @@ get_docker_networking
 # allow tcp and udp, and output entries tcp, as the _PORTS variables always have.
 #
 # Nothing else gets past the kill switch, other containers on this container's own docker
-# network included. binhex's image let that whole network through, both ways and on every
-# port; here a neighbour needs an entry like any other address.
+# network included: with KILLSWITCH_SETTING=strict, the default, a neighbour needs an entry
+# like any other address. KILLSWITCH_SETTING=lax lets that whole network through, both ways
+# and on every port, as binhex's image did.
 input_rules=()
 
 # set by parse_port_rule, for each entry in turn
@@ -96,6 +97,24 @@ if [[ "${iptable_mangle_exit_code}" == 0 ]]; then
 		ip rule add fwmark 1 table "${input_reply_table}"
 		ip route add default via "${default_gateway_ip}" table "${input_reply_table}"
 	fi
+
+fi
+
+# KILLSWITCH_SETTING=lax: this container's own docker networks, both ways and on every port,
+# as binhex's image had them. Only the exact value opens them; init.sh has checked it
+###
+
+if [[ "${KILLSWITCH_SETTING}" == "lax" ]]; then
+
+	for docker_network in ${DOCKER_NETWORKING}; do
+
+		# read in DOCKER_NETWORKING from tools.sh
+		docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
+
+		iptables -A INPUT -s "${docker_network_cidr}" -d "${docker_network_cidr}" -j ACCEPT
+		iptables -A OUTPUT -s "${docker_network_cidr}" -d "${docker_network_cidr}" -j ACCEPT
+
+	done
 
 fi
 

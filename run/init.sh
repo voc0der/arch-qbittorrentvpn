@@ -418,6 +418,22 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		echo "[info] VPN_OUTPUT_PORTS defined as '${VPN_OUTPUT_PORTS}'" | ts '%Y-%m-%d %H:%M:%.S'
 	fi
 
+	# what the kill switch does with this container's own docker network: strict lets it
+	# through only as VPN_INPUT and VPN_OUTPUT list, lax lets all of it through both ways, as
+	# binhex's image did (iptable.sh). Anything else stops the container rather than guess
+	export KILLSWITCH_SETTING=$(echo "${KILLSWITCH_SETTING}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~' | tr '[:upper:]' '[:lower:]')
+	if [[ -z "${KILLSWITCH_SETTING}" ]]; then
+		echo "[info] KILLSWITCH_SETTING not defined (via -e KILLSWITCH_SETTING), defaulting to 'strict'" | ts '%Y-%m-%d %H:%M:%.S'
+		export KILLSWITCH_SETTING="strict"
+	elif [[ "${KILLSWITCH_SETTING}" == "strict" || "${KILLSWITCH_SETTING}" == "lax" ]]; then
+		echo "[info] KILLSWITCH_SETTING defined as '${KILLSWITCH_SETTING}'" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		echo "[crit] KILLSWITCH_SETTING defined as '${KILLSWITCH_SETTING}', it has to be 'strict' or 'lax', exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+	fi
+	if [[ "${KILLSWITCH_SETTING}" == "lax" ]]; then
+		echo "[warn] KILLSWITCH_SETTING is 'lax': every container on this container's docker network can reach all its ports, and it theirs" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
+
 	# VPN_INPUT and VPN_OUTPUT take exact entries, [address[/prefix]:]port[-port][/protocol],
 	# where the address is who may connect in, or what may be connected to (parse_port_rule
 	# in tools.sh), and has to be inside LAN_NETWORK or DOCKER_NETWORK. The _PORTS variables
