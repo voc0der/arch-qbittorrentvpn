@@ -7,7 +7,7 @@
 
 qBittorrent behind a WireGuard tunnel, with an iptables kill switch that blocks all traffic while the tunnel is down. On PIA and ProtonVPN it requests a forwarded port, keeps it alive, and sets qBittorrent's listening port to match whenever it changes. Set `ENABLE_QBITTORRENT=no` and the same image runs as a plain VPN container that other containers share.
 
-A maintained fork of binhex's [arch-qbittorrentvpn](https://github.com/binhex/arch-qbittorrentvpn) and [arch-int-vpn](https://github.com/binhex/arch-int-vpn), which binhex retired in November 2026. See [changes from binhex](#changes-from-binhex).
+A maintained fork of binhex's [arch-qbittorrentvpn](https://github.com/binhex/arch-qbittorrentvpn) and [arch-int-vpn](https://github.com/binhex/arch-int-vpn), which binhex retired in November 2026, and of the [arch-base](https://github.com/binhex/arch-base) image they built on. See [changes from binhex](#changes-from-binhex).
 
 ## Setup
 
@@ -115,10 +115,13 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 
 ## Changes from binhex
 
-- **One image.** The VPN layer binhex shipped as `arch-int-vpn` is built in, so nothing depends on the archived VPN images, which binhex removes on 1 March 2027. It builds on [binhex/arch-base](https://github.com/binhex/arch-base), which binhex still maintains for the non-VPN images.
+- **One image, built from Arch itself.** The base system binhex shipped as `arch-base` and the VPN layer from `arch-int-vpn` are built here, so no binhex image is involved, including the VPN images binhex removes on 1 March 2027. The build starts from the Arch Linux (amd64) or Arch Linux ARM (arm64) root filesystem tarball.
+- **Signatures checked.** The root filesystem tarball has to be signed by the Arch Linux or Arch Linux ARM release key, and pacman checks every package's signature, which arch-base turned off. dumb-init and boringtun are pinned, and the build no longer downloads binhex's scripts repository.
+- **Smaller.** The image is a single layer, without the compilers, headers and git that arch-base's cleanup left in.
 - **WireGuard only.** OpenVPN is gone, along with `VPN_OPTIONS`. `VPN_CLIENT` can be left out; any value other than `wireguard` stops the container with an error.
 - **No Privoxy or microsocks.** `ENABLE_PRIVOXY`, `ENABLE_SOCKS`, `SOCKS_USER`, `SOCKS_PASS` and ports 8118/9118 are gone; setting them does nothing.
 - **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
+- **No AUR at startup.** The example startup script installs packages from the Arch repositories only.
 - **qBittorrent 5.3** config layout: HTTPS detection and localhost auth.
 - **Published to GHCR** for amd64 and arm64, and rebuilt daily whenever the Arch repos have a new qBittorrent.
 
