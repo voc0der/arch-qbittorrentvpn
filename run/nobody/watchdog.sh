@@ -26,8 +26,12 @@ while true; do
 		# run script to get all required info
 		source /home/nobody/preruncheck.sh
 
-		# if vpn_ip is not blank then run, otherwise log warning
-		if [[ ! -z "${vpn_ip}" ]]; then
+		# if vpn_ip is blank then log warning, otherwise (re)configure qbittorrent if enabled
+		if [[ -z "${vpn_ip}" ]]; then
+
+			echo "[warn] VPN IP not detected, VPN tunnel maybe down"
+
+		elif [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
 
 			# if current bind interface ip is different to tunnel local ip then re-configure qbittorrent
 			if [[ "${qbittorrent_ip}" != "${vpn_ip}" ]]; then
@@ -99,13 +103,9 @@ while true; do
 
 			fi
 
-		else
-
-			echo "[warn] VPN IP not detected, VPN tunnel maybe down"
-
 		fi
 
-	else
+	elif [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
 
 		# check if qbittorrent is running, if not then start via qbittorrent.sh
 		if ! pgrep -x "qbittorrent-nox" > /dev/null; then
@@ -124,12 +124,18 @@ while true; do
 		if [[ "${VPN_PROV}" == "pia" || "${VPN_PROV}" == "protonvpn" ]] && [[ -n "${VPN_INCOMING_PORT}" ]]; then
 
 			echo "[debug] VPN incoming port is ${VPN_INCOMING_PORT}"
-			echo "[debug] qBittorrent incoming port is ${qbittorrent_port}"
+
+			if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
+				echo "[debug] qBittorrent incoming port is ${qbittorrent_port}"
+			fi
 
 		fi
 
 		echo "[debug] VPN IP is ${vpn_ip}"
-		echo "[debug] qBittorrent IP is ${qbittorrent_ip}"
+
+		if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
+			echo "[debug] qBittorrent IP is ${qbittorrent_ip}"
+		fi
 
 	fi
 

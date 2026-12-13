@@ -510,12 +510,27 @@ rm /tmp/envvars_common_heredoc
 
 cat <<'EOF' > /tmp/envvars_heredoc
 
-export WEBUI_PORT=$(echo "${WEBUI_PORT}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ ! -z "${WEBUI_PORT}" ]]; then
-	echo "[info] WEBUI_PORT defined as '${WEBUI_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
+# ENABLE_QBITTORRENT=no runs the container as a plain vpn, for other containers to join
+export ENABLE_QBITTORRENT=$(echo "${ENABLE_QBITTORRENT,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+if [[ -z "${ENABLE_QBITTORRENT}" ]]; then
+	echo "[info] ENABLE_QBITTORRENT not defined (via -e ENABLE_QBITTORRENT), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
+	export ENABLE_QBITTORRENT="yes"
+elif [[ "${ENABLE_QBITTORRENT}" == "yes" || "${ENABLE_QBITTORRENT}" == "no" ]]; then
+	echo "[info] ENABLE_QBITTORRENT defined as '${ENABLE_QBITTORRENT}'" | ts '%Y-%m-%d %H:%M:%.S'
 else
-	echo "[warn] WEBUI_PORT not defined (via -e WEBUI_PORT), defaulting to '8080'" | ts '%Y-%m-%d %H:%M:%.S'
-	export WEBUI_PORT="8080"
+	echo "[crit] ENABLE_QBITTORRENT defined as '${ENABLE_QBITTORRENT}', must be 'yes' or 'no', exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+fi
+
+if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
+	export WEBUI_PORT=$(echo "${WEBUI_PORT}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+	if [[ ! -z "${WEBUI_PORT}" ]]; then
+		echo "[info] WEBUI_PORT defined as '${WEBUI_PORT}'" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		echo "[warn] WEBUI_PORT not defined (via -e WEBUI_PORT), defaulting to '8080'" | ts '%Y-%m-%d %H:%M:%.S'
+		export WEBUI_PORT="8080"
+	fi
+else
+	echo "[info] qBittorrent disabled, running as a VPN container only" | ts '%Y-%m-%d %H:%M:%.S'
 fi
 
 export APPLICATION="qbittorrent"
