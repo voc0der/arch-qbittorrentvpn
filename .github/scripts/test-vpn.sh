@@ -19,6 +19,10 @@
 #   neighbours on it, the one VPN_INPUT and VPN_OUTPUT name can reach the VPN_INPUT port
 #   and no other, and the container can reach the VPN_OUTPUT port on it and no other. The
 #   neighbour they don't name can't reach the container and can't be reached.
+# - KILLSWITCH_SETTING: unset, the container is strict as above, and so is one set to
+#   Strict; a value that's neither strict nor lax stops it at boot. A container set to lax
+#   lets the unnamed neighbour in on any port and reaches any port on it, as binhex's image
+#   did, while the internet and the LAN stay blocked.
 #
 # Whatever runs on the docker host runs in a container with --network host, so this works
 # against a remote docker daemon too. The container and its neighbours are on a docker
@@ -199,6 +203,29 @@ else
   echo "SKIP  IPv6 policies: no ip6tables on this host"
 fi
 
+# network_is NAME open|closed: succeeds if its rules let its own docker network through
+# whole (open), as KILLSWITCH_SETTING=lax does, or don't (closed). Fails if they can't be
+# read, so a container that's gone doesn't pass as closed.
+network_is() {
+  local rules state=closed
+  rules=$(docker exec "${prefix}-$1" iptables -S) || return 1
+  if grep -qE -- '^-A (INPUT|OUTPUT) -s ([0-9./]+) -d \2 -j ACCEPT$' <<< "$rules"; then
+    state=open
+  fi
+  [[ "$state" == "$2" ]]
+}
+expect_ok "KILLSWITCH_SETTING not set: it says it's strict" \
+  bash -c "docker logs '$main' 2>&1 | grep -q \"KILLSWITCH_SETTING not defined (via -e KILLSWITCH_SETTING), defaulting to 'strict'\""
+expect_ok "KILLSWITCH_SETTING not set: no rule lets the docker network through" network_is main closed
+
+out=$(boot_output badsetting -e "LAN_NETWORK=${host_ip}/32" -e "KILLSWITCH_SETTING=open")
+status=$?
+if (( status != 0 )) && grep -q "KILLSWITCH_SETTING defined as 'open', it has to be 'strict' or 'lax'" <<< "$out"; then
+  pass "a KILLSWITCH_SETTING that's neither strict nor lax stops it at boot"
+else
+  fail "a KILLSWITCH_SETTING that's neither strict nor lax stops it at boot (exit $status)"
+fi
+
 out=$(boot_output outside -e "LAN_NETWORK=${host_ip}/32" -e "VPN_OUTPUT=192.0.2.99:443")
 status=$?
 if (( status != 0 )) && grep -q "VPN_OUTPUT entry '192.0.2.99:443' is outside LAN_NETWORK" <<< "$out"; then
@@ -215,9 +242,13 @@ else
   fail "a docker address in VPN_INPUT without DOCKER_NETWORK stops it at boot (exit $status)"
 fi
 
-if start_vpn dockernet -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=172.31.12.102:8096" -e "DOCKER_NETWORK=172.31.0.0/16"; then
+# this one also sets KILLSWITCH_SETTING=Strict, which has to read as strict
+if start_vpn dockernet -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=172.31.12.102:8096" -e "DOCKER_NETWORK=172.31.0.0/16" -e "KILLSWITCH_SETTING=Strict"; then
   expect_ok "with DOCKER_NETWORK it starts, allowing just that address in" \
     bash -c "docker exec '${prefix}-dockernet' iptables -S | grep -q -- '-A INPUT -s 172.31.12.102/32 -i eth0 -p tcp -m tcp --dport 8096 -j ACCEPT'"
+  expect_ok "KILLSWITCH_SETTING=Strict: it says it's strict" \
+    bash -c "docker logs '${prefix}-dockernet' 2>&1 | grep -q \"KILLSWITCH_SETTING defined as 'strict'\""
+  expect_ok "KILLSWITCH_SETTING=Strict: no rule lets the docker network through" network_is dockernet closed
 else
   fail "with DOCKER_NETWORK it starts, allowing just that address in"
 fi
@@ -252,7 +283,9 @@ expect_ok "control: the LAN host's ports ${lan_open} and ${lan_closed} are up" \
   bash -c "docker run --rm --network host --entrypoint curl '$image' --silent --output /dev/null --max-time 5 http://${host_ip}:${lan_open}/ && docker run --rm --network host --entrypoint curl '$image' --silent --output /dev/null --max-time 5 http://${host_ip}:${lan_closed}/"
 # Some docker hosts firewall containers off from the host's own address. Then neither
 # VPN_OUTPUT test means anything, so both are skipped.
+host_reachable=false
 if docker run --rm --entrypoint curl "$image" --silent --output /dev/null --max-time 5 "http://${host_ip}:${lan_closed}/" > /dev/null 2>&1; then
+  host_reachable=true
   pass "control: with the VPN off, a container reaches the LAN host's port ${lan_closed}"
   expect_ok "VPN_OUTPUT ${host_ip}:${lan_open} reaches the LAN host" \
     docker exec "$main" "${curl_args[@]}" "http://${host_ip}:${lan_open}/"
@@ -281,8 +314,10 @@ echo "## the container's own docker network"
 # A neighbour gets what VPN_INPUT and VPN_OUTPUT list for its address and nothing more.
 # Some docker hosts keep containers on a network apart (icc off), and then none of these
 # tests means anything, so they're skipped. The container's ports are up, as shown above.
+neighbours_ok=false
 if docker exec "$unlisted" "${curl_args[@]}" "http://${listed_ip}:${lan_closed}/" > /dev/null 2>&1 \
   && docker exec "$listed" "${curl_args[@]}" "http://${unlisted_ip}:${lan_open}/" > /dev/null 2>&1; then
+  neighbours_ok=true
   pass "control: the neighbours reach each other's ports"
   expect_ok "VPN_INPUT ${listed_ip}:${input_open} lets that neighbour in" \
     docker exec "$listed" "${curl_args[@]}" "http://${container_ip}:${input_open}/"
@@ -299,6 +334,41 @@ if docker exec "$unlisted" "${curl_args[@]}" "http://${listed_ip}:${lan_closed}/
 else
   echo "::warning::Containers on the docker network $net can't reach each other even without the VPN, so the docker network tests are skipped"
   results+=("| skip | docker network tests: this docker host keeps containers on a network apart |")
+fi
+
+echo
+echo "## KILLSWITCH_SETTING=lax"
+# a second container on the same network, with no VPN_INPUT or VPN_OUTPUT: lax lets the
+# docker network through whole, as binhex's image did, and nothing else
+lax="${prefix}-lax"
+if start_vpn lax --network "$net" -e "LAN_NETWORK=${host_ip}/32" -e "KILLSWITCH_SETTING=lax"; then
+  pass "lax: starts with the VPN on"
+  lax_ip=$(ip_on_net "$lax")
+  docker exec -d "$lax" python3 -m http.server "$input_closed"
+  sleep 2
+  expect_ok "lax: it warns that the docker network is open" \
+    bash -c "docker logs '$lax' 2>&1 | grep -q \"KILLSWITCH_SETTING is 'lax'\""
+  expect_ok "lax: a rule lets the docker network through" network_is lax open
+  if [[ "$neighbours_ok" == true ]]; then
+    expect_ok "lax: a neighbour with no entry reaches a port on it (${input_closed})" \
+      docker exec "$unlisted" "${curl_args[@]}" "http://${lax_ip}:${input_closed}/"
+    expect_ok "lax: it reaches a port on a neighbour with no entry (${lan_closed})" \
+      docker exec "$lax" "${curl_args[@]}" "http://${unlisted_ip}:${lan_closed}/"
+  else
+    echo "::warning::The neighbours can't reach each other even without the VPN, so the lax docker network tests are skipped"
+    results+=("| skip | lax docker network tests: this docker host keeps containers on a network apart |")
+  fi
+  expect_blocked "lax: still no HTTP to the internet by the tunnel's route" \
+    docker exec "$lax" "${curl_args[@]}" http://1.1.1.1/
+  expect_blocked "lax: still no HTTP to the internet straight out of eth0" \
+    docker exec "$lax" "${curl_args[@]}" --interface eth0 http://1.1.1.1/
+  if [[ "$host_reachable" == true ]]; then
+    expect_blocked "lax: a LAN port with no entry (${lan_closed}) is still blocked" \
+      docker exec "$lax" "${curl_args[@]}" "http://${host_ip}:${lan_closed}/"
+  fi
+else
+  fail "lax: starts with the VPN on"
+  docker logs "$lax" 2>&1 | tail -40 || true
 fi
 
 echo

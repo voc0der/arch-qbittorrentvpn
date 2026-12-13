@@ -50,7 +50,8 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   that it starts with the kill switch's DROP policies, that HTTP and DNS can't reach the
   internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
   just what they list, both to the docker host standing in for a LAN host and to two
-  neighbours on the container's own docker network. Each check that
+  neighbours on the container's own docker network, and that `KILLSWITCH_SETTING` is strict
+  when it isn't set while `lax` lets that network through and nothing more. Each check that
   something is blocked comes with a control that the same thing works with the VPN off; a
   network that blocks it by itself, such as outside DNS, skips that check with a warning.
   The tunnel never connects, so test a change to how it connects against your provider too.
