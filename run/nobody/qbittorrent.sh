@@ -2,7 +2,7 @@
 
 function edit_qbittorrent_config() {
 
-	# set network interface binding to vpn virtual adapter (wg0/tun0/tap0) for qbittorrent on startup
+	# set network interface binding to the vpn virtual adapter (wg0) for qbittorrent on startup
 	sed -i -e "s~^Connection\\\\Interface\=.*~Connection\\\\Interface\=${VPN_DEVICE_TYPE}~g" "${qbittorrent_config}"
 	sed -i -e "s~^Connection\\\\InterfaceName\=.*~Connection\\\\InterfaceName\=${VPN_DEVICE_TYPE}~g" "${qbittorrent_config}"
 	sed -i -e "s~^Session\\\\Interface\=.*~Session\\\\Interface\=${VPN_DEVICE_TYPE}~g" "${qbittorrent_config}"
