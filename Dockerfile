@@ -1,6 +1,6 @@
 FROM ghcr.io/binhex/arch-base:latest
-LABEL org.opencontainers.image.authors="binhex"
-LABEL org.opencontainers.image.source="https://github.com/binhex/arch-qbittorrentvpn"
+LABEL org.opencontainers.image.authors="voc0der"
+LABEL org.opencontainers.image.source="https://github.com/voc0der/arch-qbittorrentvpn"
 
 # app name from buildx arg
 ARG APPNAME

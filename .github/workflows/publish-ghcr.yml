@@ -1,8 +1,9 @@
-# Builds the image from this fork and publishes it to ghcr.io/<owner>/arch-qbittorrentvpn.
+# Builds the image and publishes it to ghcr.io/<owner>/arch-qbittorrentvpn.
 #
-# The upstream workflows (workflow-docker-*.yml) can't run on a fork: they call
-# binhex/templates, which needs binhex's Docker Hub, Quay and email secrets, and
-# they always build master and libtorrentv1. This one only needs GITHUB_TOKEN.
+# The image builds straight on binhex/arch-base, which binhex still maintains for
+# the non-VPN images. The VPN layer binhex shipped as arch-int-vpn (archived, and
+# removed from the registry on 1 March 2027) lives in this repo now. Only needs
+# GITHUB_TOKEN.
 #
 # Each architecture builds on a native runner and must pass a smoke test before
 # its image is pushed; the merge job then tags both digests as one multi-arch image.
@@ -175,6 +176,43 @@ jobs:
           docker logs smoke || true
           sudo cat "$RUNNER_TEMP/smoke/config/supervisord.log" || true
           exit 1
+
+      # ENABLE_QBITTORRENT=no is the VPN-only mode. When enabled, the watchdog starts
+      # qBittorrent within a second of coming up, so ten seconds later the container
+      # must still be running without it.
+      - name: Smoke test VPN-only mode
+        env:
+          IMAGE: ${{ env.APP_NAME }}:test
+        run: |
+          # init.sh exits if /config does not exist
+          mkdir -p "$RUNNER_TEMP/smoke-vpn-only/config"
+          docker run -d --name smoke-vpn-only --privileged \
+            -e VPN_ENABLED=no -e ENABLE_QBITTORRENT=no \
+            -v "$RUNNER_TEMP/smoke-vpn-only/config:/config" \
+            "$IMAGE"
+          for second in $(seq 1 60); do
+            if docker logs smoke-vpn-only 2>&1 | grep -q 'success: watchdog-script entered RUNNING state'; then
+              break
+            fi
+            sleep 1
+          done
+          sleep 10
+          failed=false
+          if [[ "$(docker inspect -f '{{.State.Running}}' smoke-vpn-only)" != "true" ]]; then
+            echo "::error::Container exited with qBittorrent disabled"
+            failed=true
+          elif docker exec smoke-vpn-only pgrep -x qbittorrent-nox > /dev/null; then
+            echo "::error::qBittorrent started although ENABLE_QBITTORRENT=no"
+            failed=true
+          elif ! docker logs smoke-vpn-only 2>&1 | grep -q 'running as a VPN container only'; then
+            echo "::error::Startup did not log VPN-only mode"
+            failed=true
+          fi
+          if [[ "$failed" == "true" ]]; then
+            docker logs smoke-vpn-only || true
+            exit 1
+          fi
+          echo "Container is up after 10s with no qBittorrent process"
 
       # The qbittorrent-nox version becomes the image label the check job compares.
       - name: Record package versions
