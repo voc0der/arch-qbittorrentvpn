@@ -12,6 +12,10 @@ get_docker_networking
 # address is the far end, inside LAN_NETWORK or DOCKER_NETWORK; one without an address is
 # for any client (input) or every LAN_NETWORK (output). Without a protocol, input entries
 # allow tcp and udp, and output entries tcp, as the _PORTS variables always have.
+#
+# Nothing else gets past the kill switch, other containers on this container's own docker
+# network included. binhex's image let that whole network through, both ways and on every
+# port; here a neighbour needs an entry like any other address.
 input_rules=()
 
 # set by parse_port_rule, for each entry in turn
@@ -103,10 +107,6 @@ for docker_network in ${DOCKER_NETWORKING}; do
 
 	# read in DOCKER_NETWORKING from tools.sh
 	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
-
-	# accept input to/from docker containers (172.x range is internal dhcp)
-	iptables -A INPUT -s "${docker_network_cidr}" -d "${docker_network_cidr}" -j ACCEPT
 
 	for vpn_remote_ip_item in "${vpn_remote_ip_array[@]}"; do
 
@@ -189,17 +189,6 @@ iptables -A INPUT -i "${VPN_DEVICE_TYPE}" -j ACCEPT
 
 # output iptable rules
 ###
-
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
-
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
-
-	# accept output to/from docker containers (172.x range is internal dhcp)
-	iptables -A OUTPUT -s "${docker_network_cidr}" -d "${docker_network_cidr}" -j ACCEPT
-
-done
 
 # loop over docker adapters
 for docker_network in ${DOCKER_NETWORKING}; do

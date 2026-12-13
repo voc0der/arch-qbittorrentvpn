@@ -90,7 +90,7 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 - **VPN_PROV** — `pia`, `protonvpn`, `airvpn` or `custom` (required)
 - **VPN_USER** / **VPN_PASS** — provider credentials. PIA uses them to generate the WireGuard config and to forward a port. ProtonVPN only forwards a port when the username ends in `+pmp`
 - **LAN_NETWORK** — your LAN in CIDR form, comma separated for more than one, e.g. `192.168.1.0/24`. Traffic to these networks bypasses the tunnel, which is how replies reach you (required)
-- **DOCKER_NETWORK** — Docker networks in CIDR form, comma separated, e.g. `172.20.0.0/16`, whose addresses `VPN_INPUT` and `VPN_OUTPUT` entries may use, for other containers. That is all it does: it adds no routes and changes no other rules
+- **DOCKER_NETWORK** — Docker networks in CIDR form, comma separated, e.g. `172.20.0.0/16`, whose addresses `VPN_INPUT` and `VPN_OUTPUT` entries may use, for other containers, those on this container's own network included. That is all it does: it adds no routes and changes no other rules
 - **NAME_SERVERS** — DNS servers, comma separated (default: `1.1.1.1,1.0.0.1`)
 - **STRICT_PORT_FORWARD** — `no` skips requesting a forwarded port from PIA or ProtonVPN (default: `yes`)
 - **VPN_INPUT** — who may connect from outside the tunnel to this container or the containers sharing its network, e.g. to a web UI, as comma separated `address:port` entries such as `192.168.1.10:7878,192.168.1.0/24:8989`. The address is the client, a host or a network inside `LAN_NETWORK` or `DOCKER_NETWORK`; `0.0.0.0` lets any client in. A port can be a range, `6881-6889`, and an entry can end in `/tcp` or `/udp` (default: both). Do **not** put the VPN's forwarded port here: these ports are routed outside the tunnel, so it would expose your real IP
@@ -100,6 +100,8 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 - **USERSPACE_WIREGUARD** — `yes` uses boringtun instead of the kernel's WireGuard, for hosts without the module (default: `no`)
 
 An entry in `VPN_INPUT` or `VPN_OUTPUT` that is malformed, or whose address is outside both `LAN_NETWORK` and `DOCKER_NETWORK`, stops the container with an error naming it.
+
+Nothing gets past the kill switch without an entry, and that includes other containers on this container's own Docker network, which binhex's image let through on every port. Two of these containers that talk to each other each need one: `VPN_OUTPUT` on the one that connects, `VPN_INPUT` on the one it connects to.
 
 ### qBittorrent
 
