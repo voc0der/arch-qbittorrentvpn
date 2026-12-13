@@ -1,4 +1,4 @@
-FROM ghcr.io/binhex/arch-int-vpn:latest
+FROM ghcr.io/binhex/arch-base:latest
 LABEL org.opencontainers.image.authors="binhex"
 LABEL org.opencontainers.image.source="https://github.com/binhex/arch-qbittorrentvpn"
 
@@ -20,8 +20,14 @@ ADD build/*.conf /etc/supervisor/conf.d/
 # add bash scripts to install app
 ADD build/root/*.sh /root/
 
-# add run bash scripts
+# add bash scripts for root user (vpn setup, iptables)
+ADD run/root/*.sh /root/
+
+# add bash scripts for nobody user
 ADD run/nobody/*.sh /home/nobody/
+
+# add bash scripts for local user (vpn tools)
+ADD run/local/*.sh /usr/local/bin/
 
 # add pre-configured config files for nobody
 ADD config/nobody/ /home/nobody/
@@ -30,8 +36,8 @@ ADD config/nobody/ /home/nobody/
 #############
 
 # make executable and run bash scripts to install app
-RUN chmod +x /root/*.sh /home/nobody/*.sh && \
-	/bin/bash /root/install.sh "${APPNAME}" "${RELEASETAG}" "${TARGETARCH}" "${TARGETARCH}"
+RUN chmod +x /root/*.sh /home/nobody/*.sh /usr/local/bin/*.sh && \
+	/bin/bash /root/install.sh "${APPNAME}" "${RELEASETAG}" "${TARGETARCH}"
 
 # set permissions
 #################
