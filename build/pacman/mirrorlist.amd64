@@ -1,0 +1,5 @@
+# The mirrors pacman uses while the image is built, and that
+# .github/scripts/check-qbittorrent.sh reads to see what a rebuild would install.
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch

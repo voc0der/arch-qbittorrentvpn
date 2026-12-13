@@ -1,9 +1,9 @@
 # Builds the image and publishes it to ghcr.io/<owner>/arch-qbittorrentvpn.
 #
-# The image builds straight on binhex/arch-base, which binhex still maintains for
-# the non-VPN images. The VPN layer binhex shipped as arch-int-vpn (archived, and
-# removed from the registry on 1 March 2027) lives in this repo now. Only needs
-# GITHUB_TOKEN.
+# The image builds from the Arch Linux and Arch Linux ARM root filesystem tarballs,
+# checked against their signing keys (see the Dockerfile). What binhex shipped as
+# arch-base and arch-int-vpn lives in this repo now, so no binhex image is involved.
+# Only needs GITHUB_TOKEN.
 #
 # Each architecture builds on a native runner and must pass a smoke test before
 # its image is pushed; the merge job then tags both digests as one multi-arch image.
