@@ -765,7 +765,7 @@ function pia_generate_token() {
 	done
 
 	if [[ "${DEBUG}" == "true" ]]; then
-		echo "[debug] PIA generated 'token' for wireguard is '${PIA_GENERATE_TOKEN}'"
+		echo "[debug] PIA generated 'token' for wireguard (${#PIA_GENERATE_TOKEN} characters, value masked)"
 	fi
 
 }
@@ -791,7 +791,7 @@ function pia_payload_and_signature() {
 
 		if [ "$(echo "${payload_and_sig}" | jq -r '.status')" != "OK" ]; then
 
-			echo "[warn] Unable to successfully download PIA json payload from URL 'https://${VPN_GATEWAY_IP}:19999/getSignature' using token '${PIA_GENERATE_TOKEN}'"
+			echo "[warn] Unable to successfully download PIA json payload from URL 'https://${VPN_GATEWAY_IP}:19999/getSignature'"
 			echo "[info] ${retry_count} retries left"
 			echo "[info] Retrying in ${retry_wait_secs} secs..."
 			retry_count=$((retry_count-1))
@@ -840,7 +840,7 @@ function pia_assign_incoming_port() {
 
 		if [[ "${DEBUG}" == "true" ]]; then
 
-			echo "[debug] PIA generated 'token' for port forwarding is '${PIA_GENERATE_TOKEN}'"
+			echo "[debug] PIA generated 'token' for port forwarding (${#PIA_GENERATE_TOKEN} characters, value masked)"
 			echo "[debug] PIA assigned incoming port is '${pia_incoming_port}'"
 			echo "[debug] PIA port forward assigned expires on '${expires_at}'"
 

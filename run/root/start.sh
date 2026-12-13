@@ -15,12 +15,12 @@ else
 
 	if [[ "${DEBUG}" == "true" ]]; then
 
-		echo "[debug] Environment variables defined as follows" ; set
+		echo "[debug] Environment variables defined as follows (secrets masked)" ; set | redact.sh
 
 		echo "[debug] Directory listing of files in /config/wireguard/ as follows" ; ls -al '/config/wireguard'
 
 		if [ -f "${VPN_CONFIG}" ]; then
-			echo "[debug] Contents of WireGuard config file '${VPN_CONFIG}' as follows..." ; cat "${VPN_CONFIG}"
+			echo "[debug] Contents of WireGuard config file '${VPN_CONFIG}' as follows (keys masked)..." ; redact.sh < "${VPN_CONFIG}"
 		else
 			echo "[debug] File path '${VPN_CONFIG}' does not exist, skipping displaying file content"
 		fi
