@@ -1051,3 +1051,185 @@ function get_vpn_incoming_port() {
 	fi
 
 }
+
+# VPN_INPUT and VPN_OUTPUT
+####
+
+# An entry of VPN_INPUT or VPN_OUTPUT is [address[/prefix]:]port[-port][/protocol]. The
+# address is the far end: who may connect in (VPN_INPUT), or what containers may connect
+# to (VPN_OUTPUT). 0.0.0.0, or no address, means any. A range of ports is first-last, and
+# the protocol is tcp or udp; without one the caller's default applies.
+#
+# Sets port_rule_address (empty for any, otherwise the address with any leading zeros
+# dropped), port_rule_port (with a range as first-last) and port_rule_protocol (empty when
+# not given). Returns 1 if the entry is not one.
+function parse_port_rule() {
+
+	local entry="${1}"
+	local address prefix first last octet
+	local -a octets
+
+	port_rule_address=''
+	port_rule_port=''
+	port_rule_protocol=''
+
+	if [[ ! "${entry}" =~ ^(([0-9]{1,3}(\.[0-9]{1,3}){3})(/([0-9]{1,2}))?:)?([0-9]{1,5})(-([0-9]{1,5}))?(/(tcp|udp))?$ ]]; then
+		return 1
+	fi
+	address="${BASH_REMATCH[2]}"
+	prefix="${BASH_REMATCH[5]}"
+	first="${BASH_REMATCH[6]}"
+	last="${BASH_REMATCH[8]}"
+	port_rule_protocol="${BASH_REMATCH[10]}"
+
+	first=$((10#${first}))
+	if (( first < 1 || first > 65535 )); then
+		return 1
+	fi
+	port_rule_port="${first}"
+	if [[ -n "${last}" ]]; then
+		last=$((10#${last}))
+		if (( last < first || last > 65535 )); then
+			return 1
+		fi
+		port_rule_port="${first}-${last}"
+	fi
+
+	if [[ -n "${address}" ]]; then
+		IFS='.' read -ra octets <<< "${address}"
+		address=''
+		for octet in "${octets[@]}"; do
+			octet=$((10#${octet}))
+			if (( octet > 255 )); then
+				return 1
+			fi
+			address+="${address:+.}${octet}"
+		done
+		if [[ -n "${prefix}" ]]; then
+			prefix=$((10#${prefix}))
+			if (( prefix > 32 )); then
+				return 1
+			fi
+		fi
+		# 0.0.0.0 on its own, and any /0, are the same as no address
+		if [[ "${prefix}" != "0" && ! ( "${address}" == "0.0.0.0" && -z "${prefix}" ) ]]; then
+			port_rule_address="${address}${prefix:+/${prefix}}"
+		fi
+	fi
+
+}
+
+# Prints one comma separated list of the entries in ENTRIES followed by 0.0.0.0:<port> for
+# each port in PORTS, written the same way and without duplicates. NAME is the variable
+# the entries come from, for the message. Logs and returns 1 at the first entry that is not
+# one; a port in PORTS can be a range, first-last or the older first:last.
+#
+# Usage: merge_port_rules NAME ENTRIES PORTS
+function merge_port_rules() {
+
+	local name="${1}"
+	local entries="${2}"
+	local ports="${3}"
+	local item rule existing found
+	local -a items merged=()
+
+	IFS=',' read -ra items <<< "${entries}"
+	for item in "${items[@]}"; do
+		item=$(echo "${item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+		[[ -z "${item}" ]] && continue
+		if ! parse_port_rule "${item}"; then
+			echo "[crit] ${name} entry '${item}' is not [address[/prefix]:]port[-port][/tcp|/udp], e.g. 192.168.1.10:7878 or 0.0.0.0:6881-6889/udp" >&2
+			return 1
+		fi
+		rule="${port_rule_address:-0.0.0.0}:${port_rule_port}${port_rule_protocol:+/${port_rule_protocol}}"
+		found=false
+		for existing in "${merged[@]}"; do
+			[[ "${existing}" == "${rule}" ]] && found=true
+		done
+		[[ "${found}" == false ]] && merged+=("${rule}")
+	done
+
+	IFS=',' read -ra items <<< "${ports}"
+	for item in "${items[@]}"; do
+		item=$(echo "${item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+		[[ -z "${item}" ]] && continue
+		# a range written as iptables takes it
+		if [[ "${item}" =~ ^[0-9]+:[0-9]+$ ]]; then
+			item="${item/:/-}"
+		fi
+		if [[ ! "${item}" =~ ^[0-9]+(-[0-9]+)?$ ]] || ! parse_port_rule "${item}"; then
+			echo "[crit] ${name}_PORTS entry '${item}' is not a port or a range of ports, e.g. 7878 or 6881-6889" >&2
+			return 1
+		fi
+		rule="0.0.0.0:${port_rule_port}"
+		found=false
+		for existing in "${merged[@]}"; do
+			[[ "${existing}" == "${rule}" ]] && found=true
+		done
+		[[ "${found}" == false ]] && merged+=("${rule}")
+	done
+
+	local IFS=','
+	echo "${merged[*]}"
+
+}
+
+# Returns 0 if the network or address INNER (a.b.c.d[/n]) lies inside the network OUTER.
+#
+# Usage: ipv4_network_contains OUTER INNER
+function ipv4_network_contains() {
+
+	local outer_address="${1%/*}" inner_address="${2%/*}"
+	local outer_prefix=32 inner_prefix=32
+	local outer_int inner_int mask a b c d
+
+	[[ "${1}" == */* ]] && outer_prefix="${1#*/}"
+	[[ "${2}" == */* ]] && inner_prefix="${2#*/}"
+	if (( inner_prefix < outer_prefix )); then
+		return 1
+	fi
+
+	IFS='.' read -r a b c d <<< "${outer_address}"
+	outer_int=$(( (10#${a} << 24) | (10#${b} << 16) | (10#${c} << 8) | 10#${d} ))
+	IFS='.' read -r a b c d <<< "${inner_address}"
+	inner_int=$(( (10#${a} << 24) | (10#${b} << 16) | (10#${c} << 8) | 10#${d} ))
+	mask=$(( outer_prefix == 0 ? 0 : (0xFFFFFFFF << (32 - outer_prefix)) & 0xFFFFFFFF ))
+
+	(( (outer_int & mask) == (inner_int & mask) ))
+
+}
+
+# Returns 0 if every address in RULES, a comma separated list of VPN_INPUT or VPN_OUTPUT
+# entries, lies inside one of the networks in LAN_NETWORK. Entries for any address
+# (0.0.0.0) pass. NAME is the variable the entries come from, for the message logged at the
+# first one that does not.
+#
+# Usage: check_port_rules_in_lan NAME RULES LAN_NETWORK
+function check_port_rules_in_lan() {
+
+	local name="${1}"
+	local rules="${2}"
+	local lan_networks="${3}"
+	local rule lan_network inside
+	local -a rules_list lan_network_list
+
+	IFS=',' read -ra rules_list <<< "${rules}"
+	IFS=',' read -ra lan_network_list <<< "${lan_networks}"
+	for rule in "${rules_list[@]}"; do
+		parse_port_rule "${rule}" || return 1
+		[[ -z "${port_rule_address}" ]] && continue
+		inside=false
+		for lan_network in "${lan_network_list[@]}"; do
+			lan_network=$(echo "${lan_network}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+			if ipv4_network_contains "${lan_network}" "${port_rule_address}"; then
+				inside=true
+				break
+			fi
+		done
+		if [[ "${inside}" == false ]]; then
+			echo "[crit] ${name} entry '${rule}' is outside LAN_NETWORK '${lan_networks}'; an address in ${name} must be in it, or 0.0.0.0 for any" >&2
+			return 1
+		fi
+	done
+
+}
