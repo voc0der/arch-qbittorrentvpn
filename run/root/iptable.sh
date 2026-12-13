@@ -4,14 +4,9 @@
 incoming_ports_ext_array=()
 incoming_ports_lan_array=()
 
-# append incoming ports for applications to arrays
-if [[ "${APPLICATION}" == "qbittorrent" ]]; then
-	incoming_ports_ext_array+=(${WEBUI_PORT})
-elif [[ "${APPLICATION}" == "sabnzbd" ]]; then
-	incoming_ports_ext_array+=(8080 8090)
-elif [[ "${APPLICATION}" == "deluge" ]]; then
-	incoming_ports_ext_array+=(8112)
-	incoming_ports_lan_array+=(58846)
+# allow the qbittorrent web ui in from outside the vpn, only when qbittorrent runs
+if [[ "${ENABLE_QBITTORRENT}" == "yes" ]]; then
+	incoming_ports_ext_array+=("${WEBUI_PORT}")
 fi
 
 # source in tools script
