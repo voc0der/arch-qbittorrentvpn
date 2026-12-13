@@ -1,0 +1,46 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', 'group:allNonMajor'],
+  // Vulnerabilities come from two sources: this repository's Dependabot alerts, and
+  // osv.dev, which also carries advisories that never reach GitHub's database. A fix
+  // flagged by both still arrives as one PR.
+  osvVulnerabilityAlerts: true,
+  // main has no branch protection, so GitHub's auto-merge is unavailable. Renovate merges
+  // on its own next run, and only once every check on the PR has passed.
+  platformAutomerge: false,
+  // Majors wait on the Dependency Dashboard issue until approved there.
+  major: {
+    dependencyDashboardApproval: true,
+  },
+  packageRules: [
+    {
+      // Nobody reviews these before they merge, so a compromised publish gets a few days
+      // to be caught and pulled first. Security updates are not held back.
+      matchUpdateTypes: ['minor', 'patch', 'pin', 'digest'],
+      automerge: true,
+      minimumReleaseAge: '3 days',
+    },
+    {
+      // ghcr.io gives no release dates, and Renovate holds back an update it cannot date
+      // until minimumReleaseAge has passed, which for these would be never. They open
+      // without the wait, and wait for a review instead of merging themselves.
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ghcr.io/**'],
+      minimumReleaseAgeBehaviour: 'timestamp-optional',
+      automerge: false,
+    },
+  ],
+  customManagers: [
+    {
+      // Scanners that workflows run directly. Each is an env var with a "# renovate:"
+      // comment on the line above: a *_VERSION holds a version, and an *_IMAGE holds a
+      // container image with its tag and digest.
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/[^/]+\\.ya?ml$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Z_]+_VERSION: (?<currentValue>\\S+)',
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Z_]+_IMAGE: [^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})',
+      ],
+    },
+  ],
+}
