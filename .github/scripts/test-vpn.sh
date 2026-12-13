@@ -15,9 +15,14 @@
 # - VPN_INPUT and VPN_OUTPUT: the docker host stands in for a LAN host, LAN_NETWORK being
 #   its address. It can reach the VPN_INPUT port and not another, and the container can
 #   reach the VPN_OUTPUT port on it and not another.
+# - The container's own docker network gets no more than a LAN host does. Of two
+#   neighbours on it, the one VPN_INPUT and VPN_OUTPUT name can reach the VPN_INPUT port
+#   and no other, and the container can reach the VPN_OUTPUT port on it and no other. The
+#   neighbour they don't name can't reach the container and can't be reached.
 #
 # Whatever runs on the docker host runs in a container with --network host, so this works
-# against a remote docker daemon too. Every container runs with --rm and is killed at exit.
+# against a remote docker daemon too. The container and its neighbours are on a docker
+# network made for the run. Every container and the network are removed at exit.
 #
 # Usage: test-vpn.sh IMAGE
 
@@ -44,11 +49,14 @@ AllowedIPs = 0.0.0.0/0
 Endpoint = 192.0.2.10:51820
 '
 
+net="${prefix}-net"
+
 cleanup() {
   local id
-  for id in $(docker ps -q --filter "name=^${prefix}-"); do
-    docker kill "$id" > /dev/null 2>&1 || true
+  for id in $(docker ps -aq --filter "name=^${prefix}-"); do
+    docker rm -f "$id" > /dev/null 2>&1 || true
   done
+  docker network rm "$net" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -135,10 +143,36 @@ for port in "$lan_open" "$lan_closed"; do
     -m http.server "$port" --bind "$host_ip" > /dev/null
 done
 
+# the container's docker network, docker choosing the subnet, and two neighbours on it
+# serving the same ports as the LAN host: one VPN_INPUT and VPN_OUTPUT name, one they don't
+if ! docker network create "$net" > /dev/null; then
+  echo "::error::Could not create the docker network $net"
+  exit 1
+fi
+docker_subnet=$(docker network inspect -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' "$net" | grep -m 1 -E '^[0-9.]+/[0-9]+$')
+listed="${prefix}-listed"
+unlisted="${prefix}-unlisted"
+for neighbour in "$listed" "$unlisted"; do
+  docker run -d --rm --name "$neighbour" --network "$net" --entrypoint bash "$image" \
+    -c "python3 -m http.server ${lan_open} & exec python3 -m http.server ${lan_closed}" > /dev/null
+done
+ip_on_net() {
+  docker inspect -f "{{(index .NetworkSettings.Networks \"${net}\").IPAddress}}" "$1"
+}
+listed_ip=$(ip_on_net "$listed")
+unlisted_ip=$(ip_on_net "$unlisted")
+if [[ -z "$docker_subnet" || -z "$listed_ip" || -z "$unlisted_ip" ]]; then
+  echo "::error::Could not set up the docker network: subnet '${docker_subnet}', neighbours '${listed_ip}' and '${unlisted_ip}'"
+  exit 1
+fi
+echo "docker network: $docker_subnet, neighbours $listed_ip (listed) and $unlisted_ip (not listed)"
+
 echo
 echo "## start"
 main="${prefix}-main"
-if start_vpn main -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=${host_ip}:${input_open}" -e "VPN_OUTPUT=${host_ip}:${lan_open}"; then
+if start_vpn main --network "$net" -e "LAN_NETWORK=${host_ip}/32" -e "DOCKER_NETWORK=${docker_subnet}" \
+  -e "VPN_INPUT=${host_ip}:${input_open},${listed_ip}:${input_open}" \
+  -e "VPN_OUTPUT=${host_ip}:${lan_open},${listed_ip}:${lan_open}"; then
   pass "starts with the VPN on and sets its rules"
 else
   fail "starts with the VPN on and sets its rules"
@@ -150,7 +184,7 @@ fi
 container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$main")
 docker_cidr=$(docker exec "$main" ip -4 -o addr show eth0 | awk '{print $4}')
 echo "container: $container_ip on $docker_cidr"
-# the docker network is let through whole, so a host on it would pass every test below
+# a LAN host is one LAN_NETWORK routes through the gateway, so it can't be on this network
 if docker exec "$main" bash -c "source tools.sh; ipv4_network_contains '$docker_cidr' '$host_ip'"; then
   echo "::error::The docker host's address $host_ip is inside the container's network $docker_cidr, so it can't stand in for a LAN host"
   exit 1
@@ -236,12 +270,38 @@ sleep 2
 expect_ok "control: the container's ports ${input_open} and ${input_closed} are up" \
   bash -c "docker exec '$main' ${curl_args[*]} http://127.0.0.1:${input_open}/ && docker exec '$main' ${curl_args[*]} http://127.0.0.1:${input_closed}/"
 # --interface sets the LAN host's own address as the source; by default it would use its
-# address on the docker network, which is let through whole
+# address on the docker network, the gateway's
 expect_ok "VPN_INPUT ${host_ip}:${input_open} lets the LAN host in" \
   on_host "${curl_args[@]}" --interface "$host_ip" "http://${container_ip}:${input_open}/"
 expect_blocked "a port not in VPN_INPUT (${input_closed}) is closed to the LAN host" \
   on_host "${curl_args[@]}" --interface "$host_ip" "http://${container_ip}:${input_closed}/"
 
+echo
+echo "## the container's own docker network"
+# A neighbour gets what VPN_INPUT and VPN_OUTPUT list for its address and nothing more.
+# Some docker hosts keep containers on a network apart (icc off), and then none of these
+# tests means anything, so they're skipped. The container's ports are up, as shown above.
+if docker exec "$unlisted" "${curl_args[@]}" "http://${listed_ip}:${lan_closed}/" > /dev/null 2>&1 \
+  && docker exec "$listed" "${curl_args[@]}" "http://${unlisted_ip}:${lan_open}/" > /dev/null 2>&1; then
+  pass "control: the neighbours reach each other's ports"
+  expect_ok "VPN_INPUT ${listed_ip}:${input_open} lets that neighbour in" \
+    docker exec "$listed" "${curl_args[@]}" "http://${container_ip}:${input_open}/"
+  expect_blocked "a port not in VPN_INPUT (${input_closed}) is closed to that neighbour" \
+    docker exec "$listed" "${curl_args[@]}" "http://${container_ip}:${input_closed}/"
+  expect_blocked "a neighbour not in VPN_INPUT is kept out of ${input_open}" \
+    docker exec "$unlisted" "${curl_args[@]}" "http://${container_ip}:${input_open}/"
+  expect_ok "VPN_OUTPUT ${listed_ip}:${lan_open} reaches that neighbour" \
+    docker exec "$main" "${curl_args[@]}" "http://${listed_ip}:${lan_open}/"
+  expect_blocked "a port not in VPN_OUTPUT (${lan_closed}) on that neighbour is blocked" \
+    docker exec "$main" "${curl_args[@]}" "http://${listed_ip}:${lan_closed}/"
+  expect_blocked "a neighbour not in VPN_OUTPUT is blocked on ${lan_open}" \
+    docker exec "$main" "${curl_args[@]}" "http://${unlisted_ip}:${lan_open}/"
+else
+  echo "::warning::Containers on the docker network $net can't reach each other even without the VPN, so the docker network tests are skipped"
+  results+=("| skip | docker network tests: this docker host keeps containers on a network apart |")
+fi
+
+echo
 expect_ok "still running with the VPN on" docker exec "$main" true
 
 echo
