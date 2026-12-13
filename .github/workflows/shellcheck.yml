@@ -1,0 +1,36 @@
+name: ShellCheck
+
+# Problems in the shell scripts, which are most of what goes into the image: word
+# splitting and globbing, variables that are never set or never read, and commands
+# that do something other than they seem to. Fails on warnings and errors; notes and
+# style suggestions don't fail.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['**.sh', '.shellcheckrc', '.github/workflows/shellcheck.yml']
+  push:
+    branches: [main]
+    paths: ['**.sh', '.shellcheckrc', '.github/workflows/shellcheck.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Checks every tracked *.sh file. Silence a reviewed finding with a
+      # "# shellcheck disable=SC<code>" line right above it, and the reason above that.
+      - name: Check
+        env:
+          # renovate: datasource=docker depName=docker.io/koalaman/shellcheck
+          SHELLCHECK_IMAGE: docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
+        run: |
+          git ls-files -z '*.sh' \
+            | xargs -0 docker run --rm --volume "$PWD:/mnt:ro" --workdir /mnt "$SHELLCHECK_IMAGE" --severity=warning
