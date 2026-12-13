@@ -50,6 +50,7 @@ on:
       - build/**
       - config/**
       - run/**
+      - .github/scripts/**
       - .github/workflows/publish-ghcr.yml
   # GitHub only runs schedules from the default branch, so this needs main to be it.
   schedule:
@@ -301,6 +302,15 @@ jobs:
             exit 1
           fi
           echo "Container is up after 10s with no qBittorrent process"
+
+      # With the VPN on and a tunnel that never connects: the container has to start, the
+      # kill switch has to keep HTTP and DNS from leaking past the tunnel, and VPN_INPUT,
+      # VPN_OUTPUT and DOCKER_NETWORK have to allow exactly what they list. A failure here
+      # stops the image from being pushed. See .github/scripts/test-vpn.sh.
+      - name: VPN start and leak tests
+        env:
+          IMAGE: ${{ env.APP_NAME }}:test
+        run: .github/scripts/test-vpn.sh "$IMAGE"
 
       # The qbittorrent-nox version becomes the image label the check job compares.
       - name: Record package versions

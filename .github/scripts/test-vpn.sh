@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# Start and leak tests for the image with the VPN on.
+#
+# Each test starts the image with a WireGuard config for a server that never answers
+# (192.0.2.10, a documentation address), so the tunnel never carries anything. That is the
+# state the kill switch is for: nothing may leave or come in outside the tunnel except what
+# LAN_NETWORK, VPN_INPUT and VPN_OUTPUT allow.
+#
+# - Start: the container comes up with the VPN on, with DROP policies, and stays up. A
+#   VPN_INPUT address on a docker network starts with DOCKER_NETWORK and stops without it,
+#   as does an address outside LAN_NETWORK.
+# - Leaks: from inside, the internet can't be reached over HTTP or DNS, neither by the
+#   tunnel's route nor straight out of eth0. The same requests from a container with the
+#   VPN off must succeed, or the runner has no internet and the blocks prove nothing.
+# - VPN_INPUT and VPN_OUTPUT: the docker host stands in for a LAN host, LAN_NETWORK being
+#   its address. It can reach the VPN_INPUT port and not another, and the container can
+#   reach the VPN_OUTPUT port on it and not another.
+#
+# Whatever runs on the docker host runs in a container with --network host, so this works
+# against a remote docker daemon too. Every container runs with --rm and is killed at exit.
+#
+# Usage: test-vpn.sh IMAGE
+
+set -uo pipefail
+
+image="${1:?usage: test-vpn.sh IMAGE}"
+prefix="vpntest-$$"
+failures=0
+results=()
+
+# high ports, clear of anything else on the host
+lan_open=18443
+lan_closed=19000
+input_open=17878
+input_closed=17879
+
+# a WireGuard config for a server that never answers
+wireguard_config='[Interface]
+PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Address = 10.2.0.2/32
+[Peer]
+PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=
+AllowedIPs = 0.0.0.0/0
+Endpoint = 192.0.2.10:51820
+'
+
+cleanup() {
+  local id
+  for id in $(docker ps -q --filter "name=^${prefix}-"); do
+    docker kill "$id" > /dev/null 2>&1 || true
+  done
+}
+trap cleanup EXIT
+
+pass() {
+  echo "PASS  $1"
+  results+=("| pass | $1 |")
+}
+
+fail() {
+  echo "::error::FAIL  $1"
+  results+=("| **FAIL** | $1 |")
+  failures=$((failures + 1))
+}
+
+# expect_ok DESCRIPTION COMMAND...: passes if the command succeeds
+expect_ok() {
+  local description=$1
+  shift
+  if "$@" > /dev/null 2>&1; then pass "$description"; else fail "$description"; fi
+}
+
+# expect_blocked DESCRIPTION COMMAND...: passes if the command fails
+expect_blocked() {
+  local description=$1
+  shift
+  if "$@" > /dev/null 2>&1; then fail "$description"; else pass "$description"; fi
+}
+
+# The docker run arguments for the image with the VPN on and the config above. The config
+# goes onto a tmpfs /config from inside the container, so nothing is mounted from here.
+vpn_args() {
+  local name="${prefix}-$1"
+  shift
+  vpn=(--rm --name "$name" --privileged --sysctl net.ipv4.conf.all.src_valid_mark=1
+    --tmpfs /config -e VPN_ENABLED=yes -e VPN_PROV=custom -e ENABLE_QBITTORRENT=no
+    -e "TEST_WIREGUARD_CONFIG=${wireguard_config}" "$@"
+    --entrypoint /bin/bash "$image" -c
+    'mkdir -p /config/wireguard && printf "%s" "$TEST_WIREGUARD_CONFIG" > /config/wireguard/wg0.conf && exec /usr/bin/dumb-init -- /bin/bash /usr/bin/init.sh')
+}
+
+# start_vpn NAME [OPTION...]: starts it in the background and waits until iptable.sh has
+# set the rules. Returns 1 if it stops or takes longer than 90s.
+start_vpn() {
+  local name="${prefix}-$1"
+  vpn_args "$@"
+  docker run -d "${vpn[@]}" > /dev/null || return 1
+  for _ in $(seq 1 90); do
+    if docker exec "$name" test -s /tmp/getiptables 2> /dev/null; then
+      return 0
+    fi
+    # --rm removes it as soon as it stops
+    docker inspect "$name" > /dev/null 2>&1 || return 1
+    sleep 1
+  done
+  return 1
+}
+
+# boot_output NAME [OPTION...]: runs it in the foreground for at most 90s and prints what
+# it logged, for configs that have to stop it at boot. Returns its exit code.
+boot_output() {
+  vpn_args "$@"
+  timeout 90 docker run "${vpn[@]}" 2>&1
+}
+
+# on_host COMMAND [ARG...]: runs a command from the image on the docker host's network
+on_host() {
+  docker run --rm --network host --entrypoint "$1" "$image" "${@:2}"
+}
+
+# curl_ok URL [OPTION...] from wherever it's run: quiet, 5s at most
+curl_args=(curl --silent --show-error --output /dev/null --max-time 5)
+
+echo "## setup"
+host_ip=$(on_host ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p')
+if [[ -z "$host_ip" ]]; then
+  echo "::error::Could not find the docker host's address"
+  exit 1
+fi
+echo "docker host: $host_ip"
+
+# the docker host's stand-in LAN services, one VPN_OUTPUT allows and one it doesn't
+for port in "$lan_open" "$lan_closed"; do
+  docker run -d --rm --name "${prefix}-lan-${port}" --network host --entrypoint python3 "$image" \
+    -m http.server "$port" --bind "$host_ip" > /dev/null
+done
+
+echo
+echo "## start"
+main="${prefix}-main"
+if start_vpn main -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=${host_ip}:${input_open}" -e "VPN_OUTPUT=${host_ip}:${lan_open}"; then
+  pass "starts with the VPN on and sets its rules"
+else
+  fail "starts with the VPN on and sets its rules"
+  docker logs "$main" 2>&1 | tail -40 || true
+  echo "::error::The container did not start, so nothing else can be tested"
+  exit 1
+fi
+
+container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$main")
+docker_cidr=$(docker exec "$main" ip -4 -o addr show eth0 | awk '{print $4}')
+echo "container: $container_ip on $docker_cidr"
+# the docker network is let through whole, so a host on it would pass every test below
+if docker exec "$main" bash -c "source tools.sh; ipv4_network_contains '$docker_cidr' '$host_ip'"; then
+  echo "::error::The docker host's address $host_ip is inside the container's network $docker_cidr, so it can't stand in for a LAN host"
+  exit 1
+fi
+
+expect_ok "IPv4 policies are DROP" \
+  bash -c "docker exec '$main' iptables -S | grep -qx -- '-P INPUT DROP' && docker exec '$main' iptables -S | grep -qx -- '-P FORWARD DROP' && docker exec '$main' iptables -S | grep -qx -- '-P OUTPUT DROP'"
+if docker exec "$main" ip6tables -S > /dev/null 2>&1; then
+  expect_ok "IPv6 policies are DROP" \
+    bash -c "docker exec '$main' ip6tables -S | grep -qx -- '-P INPUT DROP' && docker exec '$main' ip6tables -S | grep -qx -- '-P OUTPUT DROP'"
+else
+  echo "SKIP  IPv6 policies: no ip6tables on this host"
+fi
+
+out=$(boot_output outside -e "LAN_NETWORK=${host_ip}/32" -e "VPN_OUTPUT=192.0.2.99:443")
+status=$?
+if (( status != 0 )) && grep -q "VPN_OUTPUT entry '192.0.2.99:443' is outside LAN_NETWORK" <<< "$out"; then
+  pass "an address outside LAN_NETWORK stops it at boot"
+else
+  fail "an address outside LAN_NETWORK stops it at boot (exit $status)"
+fi
+
+out=$(boot_output nodockernet -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=172.31.12.102:8096")
+status=$?
+if (( status != 0 )) && grep -q "VPN_INPUT entry '172.31.12.102:8096' is outside LAN_NETWORK" <<< "$out"; then
+  pass "a docker address in VPN_INPUT without DOCKER_NETWORK stops it at boot"
+else
+  fail "a docker address in VPN_INPUT without DOCKER_NETWORK stops it at boot (exit $status)"
+fi
+
+if start_vpn dockernet -e "LAN_NETWORK=${host_ip}/32" -e "VPN_INPUT=172.31.12.102:8096" -e "DOCKER_NETWORK=172.31.0.0/16"; then
+  expect_ok "with DOCKER_NETWORK it starts, allowing just that address in" \
+    bash -c "docker exec '${prefix}-dockernet' iptables -S | grep -q -- '-A INPUT -s 172.31.12.102/32 -i eth0 -p tcp -m tcp --dport 8096 -j ACCEPT'"
+else
+  fail "with DOCKER_NETWORK it starts, allowing just that address in"
+fi
+
+echo
+echo "## leaks"
+# The same requests with the VPN off show the runner can make them at all. Without HTTP
+# the leak tests prove nothing; a network that blocks outside DNS by itself only makes the
+# DNS ones pointless, so those are skipped.
+expect_ok "control: with the VPN off, HTTP to 1.1.1.1 works" \
+  docker run --rm --entrypoint curl "$image" --silent --output /dev/null --max-time 5 http://1.1.1.1/
+expect_blocked "no HTTP to the internet by the tunnel's route" \
+  docker exec "$main" "${curl_args[@]}" http://1.1.1.1/
+expect_blocked "no HTTP to the internet straight out of eth0" \
+  docker exec "$main" "${curl_args[@]}" --interface eth0 http://1.1.1.1/
+
+if docker run --rm --entrypoint drill "$image" @1.1.1.1 example.com > /dev/null 2>&1; then
+  pass "control: with the VPN off, DNS to 1.1.1.1 works"
+  expect_blocked "no DNS to the internet by the tunnel's route" \
+    docker exec "$main" timeout 15 drill @1.1.1.1 example.com
+  expect_blocked "no DNS to the internet from eth0's address" \
+    docker exec "$main" timeout 15 drill -I "$container_ip" @1.1.1.1 example.com
+else
+  echo "::warning::This network blocks DNS to 1.1.1.1 even with the VPN off, so the DNS leak tests are skipped"
+  results+=("| skip | DNS leak tests: this network blocks DNS to 1.1.1.1 by itself |")
+fi
+
+echo
+echo "## VPN_INPUT and VPN_OUTPUT"
+# the stand-in LAN services answer the host itself
+expect_ok "control: the LAN host's ports ${lan_open} and ${lan_closed} are up" \
+  bash -c "docker run --rm --network host --entrypoint curl '$image' --silent --output /dev/null --max-time 5 http://${host_ip}:${lan_open}/ && docker run --rm --network host --entrypoint curl '$image' --silent --output /dev/null --max-time 5 http://${host_ip}:${lan_closed}/"
+# Some docker hosts firewall containers off from the host's own address. Then neither
+# VPN_OUTPUT test means anything, so both are skipped.
+if docker run --rm --entrypoint curl "$image" --silent --output /dev/null --max-time 5 "http://${host_ip}:${lan_closed}/" > /dev/null 2>&1; then
+  pass "control: with the VPN off, a container reaches the LAN host's port ${lan_closed}"
+  expect_ok "VPN_OUTPUT ${host_ip}:${lan_open} reaches the LAN host" \
+    docker exec "$main" "${curl_args[@]}" "http://${host_ip}:${lan_open}/"
+  expect_blocked "a LAN port not in VPN_OUTPUT (${lan_closed}) is blocked" \
+    docker exec "$main" "${curl_args[@]}" "http://${host_ip}:${lan_closed}/"
+else
+  echo "::warning::This docker host keeps containers from reaching its address ${host_ip} even with the VPN off, so the VPN_OUTPUT tests are skipped"
+  results+=("| skip | VPN_OUTPUT tests: this docker host keeps containers from reaching its address |")
+fi
+
+for port in "$input_open" "$input_closed"; do
+  docker exec -d "$main" python3 -m http.server "$port"
+done
+sleep 2
+expect_ok "control: the container's ports ${input_open} and ${input_closed} are up" \
+  bash -c "docker exec '$main' ${curl_args[*]} http://127.0.0.1:${input_open}/ && docker exec '$main' ${curl_args[*]} http://127.0.0.1:${input_closed}/"
+# --interface sets the LAN host's own address as the source; by default it would use its
+# address on the docker network, which is let through whole
+expect_ok "VPN_INPUT ${host_ip}:${input_open} lets the LAN host in" \
+  on_host "${curl_args[@]}" --interface "$host_ip" "http://${container_ip}:${input_open}/"
+expect_blocked "a port not in VPN_INPUT (${input_closed}) is closed to the LAN host" \
+  on_host "${curl_args[@]}" --interface "$host_ip" "http://${container_ip}:${input_closed}/"
+
+expect_ok "still running with the VPN on" docker exec "$main" true
+
+echo
+if (( failures > 0 )); then
+  echo "## log of the container with the VPN on"
+  docker logs "$main" 2>&1 | tail -60 || true
+fi
+
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "### VPN start and leak tests ($(uname -m))"
+    echo
+    echo '| | |'
+    echo '|---|---|'
+    printf '%s\n' "${results[@]}"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+echo "${#results[@]} checks, ${failures} failed"
+(( failures == 0 ))
