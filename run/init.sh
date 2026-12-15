@@ -300,6 +300,36 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 
 	fi
 
+	# VPN_ENDPOINTS lists the PIA regions to connect to, all resolved and let through the kill
+	# switch now. The first is used at start, and after a failure the watchdog moves to a
+	# random other one (pick_vpn_endpoint in tools.sh). It takes over from the config's
+	# Endpoint line, which the watchdog rewrites to wherever it connects. Without it, that
+	# line is the only region. Other providers' configs hold keys for one server only
+	export VPN_ENDPOINTS=$(echo "${VPN_ENDPOINTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+	if [[ -n "${VPN_ENDPOINTS}" && "${VPN_PROV}" != "pia" ]]; then
+		echo "[warn] VPN_ENDPOINTS is only used with PIA, ignoring it" | ts '%Y-%m-%d %H:%M:%.S'
+		export VPN_ENDPOINTS=""
+	fi
+	IFS=',' read -ra vpn_endpoint_list <<< "${VPN_ENDPOINTS}"
+	vpn_endpoints=''
+	for vpn_endpoint_item in "${vpn_endpoint_list[@]}"; do
+		# a port, as on an Endpoint line, is dropped: it comes from the config
+		vpn_endpoint_item=$(echo "${vpn_endpoint_item}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~;s~:[0-9]*$~~')
+		[[ -z "${vpn_endpoint_item}" ]] && continue
+		if [[ ! "${vpn_endpoint_item}" =~ ^[A-Za-z0-9.-]+$ ]]; then
+			echo "[crit] VPN_ENDPOINTS entry '${vpn_endpoint_item}' is not a host name, e.g. ca-toronto.pvt.site, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+		fi
+		[[ ",${vpn_endpoints}," == *",${vpn_endpoint_item},"* ]] && continue
+		vpn_endpoints+="${vpn_endpoints:+,}${vpn_endpoint_item}"
+	done
+	if [[ -n "${vpn_endpoints}" ]]; then
+		export VPN_ENDPOINTS="${vpn_endpoints}"
+		export VPN_REMOTE_SERVER="${VPN_ENDPOINTS%%,*}"
+		echo "[info] VPN_ENDPOINTS defined as '${VPN_ENDPOINTS}', connecting to '${VPN_REMOTE_SERVER}' first" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		export VPN_ENDPOINTS="${VPN_REMOTE_SERVER}"
+	fi
+
 	# device type (derived from the wireguard config filename without the file extesion) will always be wg0
 	# as we forceably rename the file
 	echo "[info] VPN_DEVICE_TYPE defined as 'wg0'" | ts '%Y-%m-%d %H:%M:%.S'
