@@ -114,6 +114,7 @@ Nothing gets past the kill switch without an entry, and that includes other cont
 
 - **PUID** / **PGID** — user and group that own `/config` (default: `99` / `100`)
 - **UMASK** — umask for files the apps create (default: `000`)
+- **EXTRA_HOSTS** — entries to add to `/etc/hosts`, which the containers sharing this one's network use too. Separate entries with commas: each is an address followed by the names it answers for, as in a hosts file, e.g. `10.2.7.10 example.com auth.example.com,10.2.7.11 nas.example.com`. New lines separate entries too, so a YAML `|` block can hold one per line. A malformed entry stops the container
 - **ENABLE_STARTUP_SCRIPTS** — `yes` runs every `*.sh` in `/config/qbittorrentvpn/scripts/` at startup, before the VPN comes up (default: `no`)
 - **DEBUG** — `true` logs more detail (default: `false`)
 

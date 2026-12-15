@@ -175,6 +175,45 @@ if [[ ! -z "${check_network}" ]]; then
 	echo "[crit] Network type detected as 'Host', this will cause major issues, please stop the container and switch back to 'Bridge' mode" | ts '%Y-%m-%d %H:%M:%.S' && exit 1
 fi
 
+# shellcheck source=local/tools.sh
+source tools.sh
+
+# EXTRA_HOSTS adds lines to /etc/hosts, which containers sharing this one's network use too.
+# Entries are separated by commas or new lines, each an address and then the names it
+# answers for, as in a hosts file. An entry already in the file is skipped. A malformed one
+# stops the container rather than leave it out
+export EXTRA_HOSTS=$(echo "${EXTRA_HOSTS}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+if [[ -n "${EXTRA_HOSTS}" ]]; then
+	IFS=',' read -ra extra_hosts_list <<< "${EXTRA_HOSTS//$'\n'/,}"
+	extra_hosts=''
+	extra_hosts_lines=()
+	for extra_hosts_item in "${extra_hosts_list[@]}"; do
+		read -ra extra_hosts_fields <<< "${extra_hosts_item}"
+		[[ ${#extra_hosts_fields[@]} -eq 0 ]] && continue
+		extra_hosts_address="${extra_hosts_fields[0]}"
+		extra_hosts_names="${extra_hosts_fields[*]:1}"
+		if ! { is_ipv4_network "${extra_hosts_address}" && [[ "${extra_hosts_address}" != */* ]]; } && [[ ! "${extra_hosts_address}" =~ ^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$ ]]; then
+			echo "[crit] EXTRA_HOSTS entry '${extra_hosts_fields[*]}' has to start with an IP address, e.g. '10.2.7.10 example.com www.example.com', exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+		fi
+		if [[ -z "${extra_hosts_names}" ]]; then
+			echo "[crit] EXTRA_HOSTS entry '${extra_hosts_address}' has no names after the address, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+		fi
+		for extra_hosts_name in "${extra_hosts_fields[@]:1}"; do
+			# an address among the names is most likely a missing comma between two entries
+			if [[ ! "${extra_hosts_name}" =~ ^[A-Za-z0-9._-]+$ ]] || is_ipv4_network "${extra_hosts_name}"; then
+				echo "[crit] EXTRA_HOSTS entry '${extra_hosts_fields[*]}' has '${extra_hosts_name}' as a name, which is not a host name; separate entries with commas, exiting..." | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+			fi
+		done
+		extra_hosts+="${extra_hosts:+,}${extra_hosts_address} ${extra_hosts_names}"
+		extra_hosts_lines+=("${extra_hosts_address}	${extra_hosts_names}")
+	done
+	export EXTRA_HOSTS="${extra_hosts}"
+	echo "[info] EXTRA_HOSTS defined as '${EXTRA_HOSTS}'" | ts '%Y-%m-%d %H:%M:%.S'
+	for extra_hosts_line in "${extra_hosts_lines[@]}"; do
+		grep -qxF "${extra_hosts_line}" '/etc/hosts' || echo "${extra_hosts_line}" >> '/etc/hosts'
+	done
+fi
+
 export VPN_ENABLED=$(echo "${VPN_ENABLED,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
 if [[ ! -z "${VPN_ENABLED}" ]]; then
 	if [ "${VPN_ENABLED}" != "no" ]; then
