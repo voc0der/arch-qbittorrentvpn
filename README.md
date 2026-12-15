@@ -79,7 +79,7 @@ services:
 
 WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the examples.
 
-- **PIA:** the config is generated on first start at `/config/wireguard/wg0.conf`, connecting to `nl-amsterdam.privacy.network`. To change region, edit its `Endpoint` line, choosing a region that supports port forwarding.
+- **PIA:** the config is generated on first start at `/config/wireguard/wg0.conf`, connecting to `nl-amsterdam.privacy.network`. To change region, edit its `Endpoint` line, or list several in `VPN_ENDPOINTS`, choosing regions that support port forwarding. When a connection fails, the next attempt goes to a random other address of the region, or with `VPN_ENDPOINTS` to a random other region.
 - **Other providers:** put the `.conf` from your provider in `/config/wireguard/`. Any name works; it is renamed to `wg0.conf`.
 
 ## Configuration
@@ -89,6 +89,7 @@ WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the ex
 - **VPN_ENABLED** — `no` runs without the tunnel or the kill switch (default: `yes`)
 - **VPN_PROV** — `pia`, `protonvpn`, `airvpn` or `custom` (required)
 - **VPN_USER** / **VPN_PASS** — provider credentials. PIA uses them to generate the WireGuard config and to forward a port. ProtonVPN only forwards a port when the username ends in `+pmp`
+- **VPN_ENDPOINTS** — PIA only: regions to connect to, comma separated, e.g. `ca-toronto.pvt.site,ca-montreal.pvt.site`. The first is used at start; after a connection fails, a random other one is. It takes over from the config's `Endpoint` line, which then only shows the region last used (default: that `Endpoint`)
 - **LAN_NETWORK** — your LAN in CIDR form, comma separated for more than one, e.g. `192.168.1.0/24`. Traffic to these networks bypasses the tunnel, which is how replies reach you (required)
 - **DOCKER_NETWORK** — Docker networks in CIDR form, comma separated, e.g. `172.20.0.0/16`, whose addresses `VPN_INPUT` and `VPN_OUTPUT` entries may use, for other containers, those on this container's own network included. That is all it does: it adds no routes and changes no other rules
 - **KILLSWITCH_SETTING** — `strict` lets other containers on this container's own Docker network through the kill switch only as `VPN_INPUT` and `VPN_OUTPUT` list them. `lax` lets that whole network through, both ways and on every port, as binhex's image did: simpler, but any container on the network can reach every port. The internet and your LAN stay blocked either way. Any other value stops the container (default: `strict`)
@@ -129,6 +130,7 @@ Nothing gets past the kill switch without an entry, and that includes other cont
 - **WireGuard only.** OpenVPN is gone, along with `VPN_OPTIONS`. `VPN_CLIENT` can be left out; any value other than `wireguard` stops the container with an error.
 - **No Privoxy or microsocks.** `ENABLE_PRIVOXY`, `ENABLE_SOCKS`, `SOCKS_USER`, `SOCKS_PASS` and ports 8118/9118 are gone; setting them does nothing.
 - **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
+- **PIA failover.** A failed connection is retried at a random other address, or with `VPN_ENDPOINTS` a random other region, rather than at the same server. A PIA answer with no server key is no longer written into `wg0.conf`, where it left a blank `PublicKey`.
 - **No AUR at startup.** The example startup script installs packages from the Arch repositories only.
 - **qBittorrent 5.3** config layout: HTTPS detection and localhost auth.
 - **Published to GHCR** for amd64 and arm64, and rebuilt daily whenever the Arch repos have a new qBittorrent. Every publish is a [release](https://github.com/voc0der/arch-qbittorrentvpn/releases) whose notes say why it was built and what changed, and its version is an image tag too, such as `ghcr.io/voc0der/arch-qbittorrentvpn:1.0.0`, for pinning.

@@ -1,51 +1,95 @@
 #!/bin/bash
 
+# prints the address /etc/hosts gives for a name (written by resolve_vpn_endpoints), or
+# nothing if it has none
+function endpoint_ip() {
+
+	awk -v name="${1}" '$2 == name { print $1; exit }' '/etc/hosts'
+
+}
+
+# moves a name in /etc/hosts to a random one of its addresses (space separated) other than
+# the one it has, if it has another
 # this function must be run as root as it overwrites /etc/hosts
-function round_robin_endpoint_ip() {
+function random_endpoint_ip() {
 
 	local endpoint_name="${1}"
 
-	local ip_address_count_array
 	local endpoint_ip_array
+	local other_ip_array=()
 	local current_ip
-	local current_ip_index_number
-	local next_ip
-	local index_number
+	local ip
 
 	# convert space separated ip's to array
-	IFS=" " read -r -a endpoint_ip_array <<< "$2"
+	IFS=" " read -r -a endpoint_ip_array <<< "${2}"
 
-	# calculate number of ip's in the array
-	# note need to -1 number as array index starts at 0
-	ip_address_count_array=$((${#endpoint_ip_array[@]}-1))
+	current_ip=$(endpoint_ip "${endpoint_name}")
 
-	# get current ip address from /etc/hosts for this named endpoint
-	current_ip=$(grep -P -o -m 1 ".*${endpoint_name}" < '/etc/hosts' | cut -f1)
-
-	# get index number in array of current ip (if it exists, else -1)
-	current_ip_index_number=-1
-	for i in "${!endpoint_ip_array[@]}"; do
-		if [[ "${endpoint_ip_array[$i]}" == "${current_ip}" ]]; then
-			current_ip_index_number="${i}"
-			break
+	for ip in "${endpoint_ip_array[@]}"; do
+		if [[ "${ip}" != "${current_ip}" ]]; then
+			other_ip_array+=("${ip}")
 		fi
 	done
 
-	# if current_ip_index_number is equal to number of ip's in the array or current ip
-	# index number not found then get first ip in array (0), else get next ip in array
-	if (( "${current_ip_index_number}" == "${ip_address_count_array}" || "${current_ip_index_number}" == -1 )); then
-		next_ip=${endpoint_ip_array[0]}
-	else
-		index_number=$((current_ip_index_number+1))
-		next_ip=${endpoint_ip_array[${index_number}]}
+	if (( ${#other_ip_array[@]} == 0 )); then
+		return 0
 	fi
 
 	# write ip address to /etc/hosts
 	# note due to /etc/hosts being mounted we need to copy, edit, then overwrite
-	cp -f '/etc/hosts' '/etc/hosts2'
-	sed -i -e "s~.*${endpoint_name}~${next_ip}	${endpoint_name}~g" '/etc/hosts2'
+	awk -v name="${endpoint_name}" -v ip="${other_ip_array[RANDOM % ${#other_ip_array[@]}]}" '$2 == name { print ip "\t" name; next } { print }' '/etc/hosts' > '/etc/hosts2'
 	cp -f '/etc/hosts2' '/etc/hosts'
 	rm -f '/etc/hosts2'
+
+}
+
+# picks where the next connection goes after one failed, as VPN_REMOTE_SERVER: a random
+# region of VPN_ENDPOINTS other than the one that failed, if there is another, at a random
+# address other than the one it had. The other names resolve_vpn_endpoints wrote out, such
+# as piaproxy.net, move to another address too, while the regions not picked keep theirs.
+# this function must be run as root as it overwrites /etc/hosts
+function pick_vpn_endpoint() {
+
+	local vpn_endpoint_list
+	local other_endpoint_list=()
+	local endpoint_name
+	local endpoint_address
+
+	IFS=',' read -ra vpn_endpoint_list <<< "${VPN_ENDPOINTS:-${VPN_REMOTE_SERVER}}"
+
+	for endpoint_name in "${vpn_endpoint_list[@]}"; do
+		if [[ "${endpoint_name}" != "${VPN_REMOTE_SERVER}" ]]; then
+			other_endpoint_list+=("${endpoint_name}")
+		fi
+	done
+
+	if (( ${#other_endpoint_list[@]} > 0 )); then
+		VPN_REMOTE_SERVER="${other_endpoint_list[RANDOM % ${#other_endpoint_list[@]}]}"
+		export VPN_REMOTE_SERVER
+	fi
+
+	if [[ -f '/tmp/endpoints' ]]; then
+
+		# read in associative array of endpoint names and ip addresses from file created from function resolve_vpn_endpoints
+		source '/tmp/endpoints'
+
+		# vpn_remote_array comes from /tmp/endpoints
+		# shellcheck disable=SC2154
+		for endpoint_name in "${!vpn_remote_array[@]}"; do
+
+			if [[ "${endpoint_name}" != "${VPN_REMOTE_SERVER}" && ",${VPN_ENDPOINTS}," == *",${endpoint_name},"* ]]; then
+				continue
+			fi
+
+			random_endpoint_ip "${endpoint_name}" "${vpn_remote_array[${endpoint_name}]}"
+
+		done
+
+	fi
+
+	# an endpoint given as an address has no /etc/hosts entry
+	endpoint_address=$(endpoint_ip "${VPN_REMOTE_SERVER}")
+	echo "[info] Next WireGuard connection goes to '${VPN_REMOTE_SERVER}'${endpoint_address:+ at '${endpoint_address}'}"
 
 }
 
@@ -121,9 +165,10 @@ function resolve_vpn_endpoints() {
 	local vpn_remote_ip_array
 	local vpn_remote_array
 
-	# split comma separated string into list from VPN_REMOTE_SERVER variable
+	# split comma separated string into list from VPN_ENDPOINTS variable (init.sh), every
+	# region the connection may move to (pick_vpn_endpoint)
 	# shellcheck disable=SC2153
-	IFS=',' read -ra vpn_remote_server_list <<< "${VPN_REMOTE_SERVER}"
+	IFS=',' read -ra vpn_remote_server_list <<< "${VPN_ENDPOINTS:-${VPN_REMOTE_SERVER}}"
 
 	# initialise indexed array used to store remote ip addresses for all remote endpoints
 	# note arrays are local to function unless -g flag is added
@@ -179,8 +224,8 @@ function resolve_vpn_endpoints() {
 					# website breaks the ability to get the token
 					if [[ "${vpn_remote_item}" != "www.privateinternetaccess.com" && "${vpn_remote_item}" != "serverlist.piaservers.net" ]]; then
 
-						# append endpoint name and ip addresses to associative array
-						vpn_remote_array+=( ["${vpn_remote_server}"]="${vpn_remote_ip_array[@]}" )
+						# append endpoint name and its own ip addresses to associative array
+						vpn_remote_array+=( ["${vpn_remote_server}"]="${vpn_remote_item_dns_answer}" )
 
 						# dump associative array to file to be read back by tools.sh
 						declare -p vpn_remote_array > '/tmp/endpoints'
@@ -190,9 +235,8 @@ function resolve_vpn_endpoints() {
 
 				else
 
-					if [[ "${DEBUG}" == "true" ]]; then
-						echo "[debug] Having issues resolving name '${vpn_remote_server}', sleeping before retry..." | ts '%Y-%m-%d %H:%M:%.S'
-					fi
+					# not debug only: a mistyped region in VPN_ENDPOINTS stops startup here
+					echo "[warn] Unable to resolve name '${vpn_remote_server}', retrying in 5 secs..." | ts '%Y-%m-%d %H:%M:%.S'
 					sleep 5s
 
 				fi
