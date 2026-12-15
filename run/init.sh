@@ -244,8 +244,8 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 			echo "[info] VPN_CONFIG not defined (wireguard config doesnt file exists), defaulting to '/config/wireguard/wg0.conf'" | ts '%Y-%m-%d %H:%M:%.S'
 			export VPN_CONFIG="/config/wireguard/wg0.conf"
 
-			echo "[info] VPN_REMOTE_SERVER not defined (wireguard config doesnt file exists), defaulting to 'nl-amsterdam.privacy.network'" | ts '%Y-%m-%d %H:%M:%.S'
-			export VPN_REMOTE_SERVER="nl-amsterdam.privacy.network"
+			echo "[info] VPN_REMOTE_SERVER not defined (wireguard config doesnt file exists), defaulting to 'netherlands.pvt.site'" | ts '%Y-%m-%d %H:%M:%.S'
+			export VPN_REMOTE_SERVER="netherlands.pvt.site"
 
 			echo "[info] VPN_REMOTE_PORT not defined (wireguard config file doesnt exists), defaulting to '1337'" | ts '%Y-%m-%d %H:%M:%.S'
 			export VPN_REMOTE_PORT="1337"
