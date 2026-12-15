@@ -79,7 +79,7 @@ services:
 
 WireGuard needs `privileged: true` and the `src_valid_mark` sysctl, as in the examples.
 
-- **PIA:** the config is generated on first start at `/config/wireguard/wg0.conf`, connecting to `nl-amsterdam.privacy.network`. To change region, edit its `Endpoint` line, or list several in `VPN_ENDPOINTS`, choosing regions that support port forwarding. When a connection fails, the next attempt goes to a random other address of the region, or with `VPN_ENDPOINTS` to a random other region.
+- **PIA:** the config is generated on first start at `/config/wireguard/wg0.conf`, connecting to `netherlands.pvt.site`. To change region, edit its `Endpoint` line, or list several in `VPN_ENDPOINTS`, choosing regions that support port forwarding. When a connection fails, the next attempt goes to a random other address of the region, or with `VPN_ENDPOINTS` to a random other region.
 - **Other providers:** put the `.conf` from your provider in `/config/wireguard/`. Any name works; it is renamed to `wg0.conf`.
 
 ## Configuration
