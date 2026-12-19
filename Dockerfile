@@ -3,7 +3,7 @@
 
 # Downloads the tarball for the target architecture, checks its signature, and unpacks it
 # (build/rootfs/fetch.sh). Only the unpacked tree leaves this stage.
-FROM --platform=$BUILDPLATFORM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS rootfs
+FROM --platform=$BUILDPLATFORM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS rootfs
 ARG TARGETARCH
 RUN apk add --no-cache curl gnupg tar zstd
 COPY build/rootfs/ /build/rootfs/
