@@ -106,6 +106,8 @@ An entry in `VPN_INPUT` or `VPN_OUTPUT` that is malformed, or whose address is o
 
 Nothing gets past the kill switch without an entry, and that includes other containers on this container's own Docker network, which binhex's image let through on every port (`KILLSWITCH_SETTING=lax` does the same). Two of these containers that talk to each other each need one: `VPN_OUTPUT` on the one that connects, `VPN_INPUT` on the one it connects to.
 
+Peers that come in through the tunnel can connect only to the port PIA or ProtonVPN forwards, not to the WebUI or to anything else sharing the network. Other providers don't tell the container which port they forward, so with those, peers can connect to any port except the WebUI's and those in `VPN_INPUT`.
+
 ### qBittorrent
 
 - **ENABLE_QBITTORRENT** — `no` runs only the VPN (default: `yes`)

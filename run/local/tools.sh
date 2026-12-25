@@ -862,6 +862,17 @@ function pia_payload_and_signature() {
 
 
 }
+
+# lets peers connect to the forwarded port through the tunnel, instead of to the last one
+# (iptable.sh has the rest of the tunnel's rules)
+function open_vpn_port() {
+
+	iptables -F VPN_PORT
+	iptables -A VPN_PORT -p tcp --dport "${1}" -j ACCEPT
+	iptables -A VPN_PORT -p udp --dport "${1}" -j ACCEPT
+
+}
+
 function pia_assign_incoming_port() {
 
 	local retry_count=12
@@ -904,6 +915,8 @@ function pia_assign_incoming_port() {
 	fi
 
 	if [[ "${pia_incoming_port}" =~ ^-?[0-9]+$ ]]; then
+
+		open_vpn_port "${pia_incoming_port}"
 
 		# write port number to text file (read by downloader script)
 		echo "${pia_incoming_port}" > /tmp/getvpnport
@@ -990,6 +1003,7 @@ function protonvpn_port_forward_check() {
 function protonvpn_assign_incoming_port() {
 
 	local protonvpn_incoming_port
+	local protonvpn_open_port
 	local protocol_list
 
 	if [[ "${DEBUG}" == "true" ]]; then
@@ -1013,6 +1027,12 @@ function protonvpn_assign_incoming_port() {
 
 		if [[ "${DEBUG}" == "true" ]]; then
 			echo "[debug] ProtonVPN assigned incoming port is '${protonvpn_incoming_port}'"
+		fi
+
+		# only when it changes, not at every poll
+		if [[ "${protonvpn_incoming_port}" != "${protonvpn_open_port}" ]]; then
+			open_vpn_port "${protonvpn_incoming_port}"
+			protonvpn_open_port="${protonvpn_incoming_port}"
 		fi
 
 		# write port number to text file (read by downloader script)

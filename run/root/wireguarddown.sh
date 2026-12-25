@@ -6,6 +6,8 @@ if [[ "${VPN_PROV}" == "pia" || "${VPN_PROV}" == "protonvpn" ]]; then
 		kill -15 "$(cat '/tmp/getvpnport.pid')" 2> /dev/null
 		rm -f '/tmp/getvpnport.pid'
 	fi
+	# close the port it had open, the next connection may get another
+	iptables -F VPN_PORT
 fi
 
 # create file that denotes tunnel as down to prevent dns resolution check
