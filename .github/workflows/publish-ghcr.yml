@@ -312,6 +312,14 @@ jobs:
           IMAGE: ${{ env.APP_NAME }}:test
         run: .github/scripts/test-vpn.sh "$IMAGE"
 
+      # With the VPN on and a tunnel that works, to a stand-in for the provider: a peer has
+      # to reach qBittorrent's forwarded port and nothing else, and the VPN_INPUT and
+      # VPN_OUTPUT ports can't be a way around the rules. See .github/scripts/test-tunnel.sh.
+      - name: Tunnel tests
+        env:
+          IMAGE: ${{ env.APP_NAME }}:test
+        run: .github/scripts/test-tunnel.sh "$IMAGE"
+
       # The qbittorrent-nox version becomes the image label the check job compares.
       - name: Record package versions
         id: versions

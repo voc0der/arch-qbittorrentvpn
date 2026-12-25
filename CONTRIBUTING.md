@@ -45,23 +45,30 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   the image runs this check, and a second one with `ENABLE_QBITTORRENT=no`, on both
   architectures (see [publish-ghcr.yml](.github/workflows/publish-ghcr.yml)).
 
-- Run the VPN start and leak tests against the build when the VPN scripts, the firewall or
-  anything they use changes. A PR that changes the image runs them too, on both
-  architectures:
+- Run the VPN start and leak tests, and the tunnel tests, against the build when the VPN
+  scripts, the firewall or anything they use changes. A PR that changes the image runs them
+  too, on both architectures:
 
   ```bash
   .github/scripts/test-vpn.sh arch-qbittorrentvpn:dev
+  .github/scripts/test-tunnel.sh arch-qbittorrentvpn:dev
   ```
 
-  They start the image with the VPN on and a WireGuard server that never answers, then check
-  that it starts with the kill switch's DROP policies, that HTTP and DNS can't reach the
-  internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
+  The first start the image with the VPN on and a WireGuard server that never answers, then
+  check that it starts with the kill switch's DROP policies, that HTTP and DNS can't reach
+  the internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
   just what they list, both to the docker host standing in for a LAN host and to two
   neighbours on the container's own docker network, and that `KILLSWITCH_SETTING` is strict
   when it isn't set while `lax` lets that network through and nothing more. Each check that
   something is blocked comes with a control that the same thing works with the VPN off; a
   network that blocks it by itself, such as outside DNS, skips that check with a warning.
-  The tunnel never connects, so test a change to how it connects against your provider too.
+
+  The tunnel tests connect it, to a container that stands in for ProtonVPN and forwards a
+  port. A peer behind that has to reach qBittorrent on the forwarded port, follow it when it
+  changes, and get no answer from the WebUI or any other port. Hosts outside the tunnel try
+  every kind of port too, also from the `VPN_INPUT` and `VPN_OUTPUT` ports themselves, where
+  a new connection could pass for a reply, and so does the container on its way out. PIA's
+  API isn't part of this, so test a change to how it connects against PIA too.
 
 - Run zizmor when a workflow changes (see [zizmor](#zizmor)).
 
@@ -106,8 +113,8 @@ list in [renovate.yml](.github/workflows/renovate.yml).
 | Container Scan | Known vulnerabilities that have a fix, in the published `latest` image for amd64 and arm64 (Grype) | Daily |
 
 PRs that change the image also run **publish ghcr image**, which builds it on both
-architectures, smoke-tests it and runs the VPN start and leak tests, without publishing
-anything. Pushes to `main` run the same before they publish.
+architectures, smoke-tests it and runs the VPN start and leak tests and the tunnel tests,
+without publishing anything. Pushes to `main` run the same before they publish.
 
 ### Gitleaks
 

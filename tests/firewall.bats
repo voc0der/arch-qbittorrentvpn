@@ -9,7 +9,7 @@ before() {
 
 # firewall [NAME=VALUE...]: iptable.sh, run by wireguard.sh before the tunnel comes up
 firewall() {
-	run env ENABLE_QBITTORRENT=no WEBUI_PORT=8080 LAN_NETWORK=192.168.1.0/24 VPN_DEVICE_TYPE=wg0 KILLSWITCH_SETTING=strict \
+	run env VPN_PROV=pia ENABLE_QBITTORRENT=no WEBUI_PORT=8080 LAN_NETWORK=192.168.1.0/24 VPN_DEVICE_TYPE=wg0 KILLSWITCH_SETTING=strict \
 		VPN_REMOTE_IP_LIST=203.0.113.5 "$@" bash /root/iptable.sh
 }
 
@@ -67,7 +67,8 @@ firewall() {
 		-A INPUT -i eth0 -s 203.0.113.5 -j ACCEPT
 		-A INPUT -p icmp --icmp-type echo-reply -j ACCEPT
 		-A INPUT -i lo -j ACCEPT
-		-A INPUT -i wg0 -j ACCEPT
+		-A INPUT -i wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+		-A INPUT -i wg0 -j VPN_PORT
 		-A OUTPUT -o eth0 -d 203.0.113.5 -j ACCEPT
 		-A OUTPUT -p icmp --icmp-type echo-request -j ACCEPT
 		-A OUTPUT -o lo -j ACCEPT
@@ -84,7 +85,7 @@ firewall() {
 	firewall ENABLE_QBITTORRENT=yes VPN_INPUT=0.0.0.0:8080,0.0.0.0:9696/udp
 	exits 0
 	called 'iptables -A INPUT -i eth0 -p tcp --dport 8080 -j ACCEPT' 1
-	rule '-A OUTPUT -o eth0 -p tcp --sport 8080 -j ACCEPT'
+	rule '-A OUTPUT -o eth0 -p tcp --sport 8080 -m conntrack --ctstate ESTABLISHED -j ACCEPT'
 	# replies go back out eth0, not into the tunnel. udp ones aren't marked
 	called 'ip rule add fwmark 1 table 100'
 	called 'ip route add default via 172.17.0.1 table 100'
@@ -96,7 +97,7 @@ firewall() {
 	firewall VPN_INPUT=192.168.1.10:7878/tcp,0.0.0.0:6881-6889
 	exits 0
 	rule '-A INPUT -i eth0 -s 192.168.1.10 -p tcp --dport 7878 -j ACCEPT'
-	rule '-A OUTPUT -o eth0 -d 192.168.1.10 -p tcp --sport 7878 -j ACCEPT'
+	rule '-A OUTPUT -o eth0 -d 192.168.1.10 -p tcp --sport 7878 -m conntrack --ctstate ESTABLISHED -j ACCEPT'
 	no_rule '-p udp --dport 7878'
 	rule '-A INPUT -i eth0 -p tcp --dport 6881:6889 -j ACCEPT'
 	rule '-A INPUT -i eth0 -p udp --dport 6881:6889 -j ACCEPT'
@@ -107,10 +108,34 @@ firewall() {
 	firewall LAN_NETWORK='192.168.1.0/24, 10.0.0.0/8' VPN_OUTPUT=192.168.1.10:443,0.0.0.0:53/udp
 	exits 0
 	rule '-A OUTPUT -o eth0 -s 172.17.0.0/16 -d 192.168.1.10 -p tcp --dport 443 -j ACCEPT'
-	rule '-A INPUT -i eth0 -s 192.168.1.10 -d 172.17.0.0/16 -p tcp --sport 443 -j ACCEPT'
+	rule '-A INPUT -i eth0 -s 192.168.1.10 -d 172.17.0.0/16 -p tcp --sport 443 -m conntrack --ctstate ESTABLISHED -j ACCEPT'
 	rule '-A OUTPUT -o eth0 -s 172.17.0.0/16 -d 192.168.1.0/24 -p udp --dport 53 -j ACCEPT'
 	rule '-A OUTPUT -o eth0 -s 172.17.0.0/16 -d 10.0.0.0/8 -p udp --dport 53 -j ACCEPT'
 	no_rule '-p tcp --dport 53'
+}
+
+@test "a rule that goes by the source port takes replies only" {
+	firewall ENABLE_QBITTORRENT=yes VPN_INPUT=192.168.1.10:7878,0.0.0.0:9696 VPN_OUTPUT=192.168.1.10:443,0.0.0.0:53/udp
+	exits 0
+	[[ "$(grep -c -e --sport "$STATE/iptables/iptables-filter")" == 8 ]]
+	[[ "$(grep -c -e '--sport .* -m conntrack --ctstate ESTABLISHED -j ACCEPT$' "$STATE/iptables/iptables-filter")" == 8 ]]
+}
+
+@test "with a provider that forwards a port unasked, only the input ports are closed to peers" {
+	firewall VPN_PROV=custom ENABLE_QBITTORRENT=yes VPN_INPUT=192.168.1.10:7878/tcp
+	exits 0
+	[[ "$(grep -e '-A VPN_PORT' "$STATE/iptables/iptables-filter")" == '-A VPN_PORT -p tcp --dport 8080 -j DROP
+-A VPN_PORT -p udp --dport 8080 -j DROP
+-A VPN_PORT -p tcp --dport 7878 -j DROP
+-A VPN_PORT -j ACCEPT' ]]
+	# PIA's and ProtonVPN's is opened once it's known
+	local provider
+	for provider in pia protonvpn; do
+		rm "$STATE"/iptables/*
+		firewall VPN_PROV="$provider" ENABLE_QBITTORRENT=yes
+		rule '-A INPUT -i wg0 -j VPN_PORT'
+		no_rule '-A VPN_PORT'
+	done
 }
 
 @test "only KILLSWITCH_SETTING=lax opens the docker network" {

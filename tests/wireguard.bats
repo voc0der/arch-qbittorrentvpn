@@ -180,7 +180,9 @@ Endpoint = nl.example.com:51820" ]]
 	/bin/sleep 5 3>&- &
 	local pid=$! ended=0
 	echo "$pid" > /tmp/getvpnport.pid
+	iptables -A VPN_PORT -p tcp --dport 51413 -j ACCEPT
 	run env VPN_PROV=pia bash /root/wireguarddown.sh
+	no_rule '-A VPN_PORT'
 	wait "$pid" || ended=$?
 	(( ended == 143 ))
 	[[ -e /tmp/tunneldown && ! -e /tmp/getvpnport.pid ]]
@@ -201,6 +203,8 @@ Endpoint = nl.example.com:51820" ]]
 	port_forward VPN_PROV=pia VPN_GATEWAY_IP=10.8.0.1 DEBUG=true
 	exits 0
 	[[ "$(cat /tmp/getvpnport)" == 51413 ]]
+	rule '-A VPN_PORT -p tcp --dport 51413 -j ACCEPT'
+	rule '-A VPN_PORT -p udp --dport 51413 -j ACCEPT'
 	called 'signature=sig https://10.8.0.1:19999/bindPort' 14
 	called 'sleep 10m' 2
 	has 'Unable to bind incoming port'
@@ -215,6 +219,7 @@ Endpoint = nl.example.com:51820" ]]
 	port_forward VPN_PROV=pia VPN_GATEWAY_IP=10.8.0.1
 	has "not a decimal value 'none'"
 	[[ -e /tmp/portfailure && ! -e /tmp/getvpnport ]]
+	not_called 'iptables -A VPN_PORT'
 }
 
 @test "PIA: no signature, or no token, is a failure" {
@@ -243,15 +248,23 @@ Endpoint = nl.example.com:51820" ]]
 }
 
 @test "ProtonVPN: a port is assigned and kept alive until it can't be" {
-	# udp and tcp twice, then no more
+	# the same port for udp and tcp twice, then another, then no more
 	stub natpmpc '
 		case "$*" in *-a*) ;; *) exit 0 ;; esac
-		[ "$(grep -c "natpmpc .*-a" "$CALLS")" -le 4 ] && echo "Mapped public port 40123 protocol UDP to local port 0 lifetime 60"'
+		asked=$(grep -c "natpmpc .*-a" "$CALLS")
+		port=40123
+		[ "$asked" -gt 4 ] && port=40124
+		[ "$asked" -le 6 ] && echo "Mapped public port $port protocol UDP to local port 0 lifetime 60"'
 	port_forward VPN_PROV=protonvpn VPN_USER=user+pmp DEBUG=true
 	exits 0
-	called 'natpmpc -g 10.8.0.1 -a 1 0 TCP 60' 2
-	called 'sleep 45s' 2
-	[[ "$(cat /tmp/getvpnport)" == 40123 ]]
+	called 'natpmpc -g 10.8.0.1 -a 1 0 TCP 60' 3
+	called 'sleep 45s' 3
+	[[ "$(cat /tmp/getvpnport)" == 40124 ]]
+	# opened when it changed, not at every poll, and in place of the old one
+	called 'iptables -F VPN_PORT' 2
+	rule '-A VPN_PORT -p tcp --dport 40124 -j ACCEPT'
+	rule '-A VPN_PORT -p udp --dport 40124 -j ACCEPT'
+	no_rule 40123
 	has 'Unable to assign an incoming port for protocol UDP'
 	[[ -e /tmp/portfailure ]]
 }

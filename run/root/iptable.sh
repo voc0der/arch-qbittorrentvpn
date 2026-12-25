@@ -121,6 +121,10 @@ fi
 # input iptable rules
 ###
 
+# a rule for replies takes only those: without this, anyone it names could connect to any
+# port from the port it lists, and anything in here could connect out from an input port
+replies=(-m conntrack --ctstate ESTABLISHED)
+
 # loop over docker adapters
 for docker_network in ${DOCKER_NETWORKING}; do
 
@@ -165,7 +169,7 @@ for docker_network in ${DOCKER_NETWORKING}; do
 		for protocol in "${protocols[@]}"; do
 			iptables -A INPUT -i "${docker_interface}" "${from[@]}" -p "${protocol}" --dport "${port_rule_port/-/:}" -j ACCEPT
 			# return rule
-			iptables -A OUTPUT -o "${docker_interface}" "${to[@]}" -p "${protocol}" --sport "${port_rule_port/-/:}" -j ACCEPT
+			iptables -A OUTPUT -o "${docker_interface}" "${to[@]}" -p "${protocol}" --sport "${port_rule_port/-/:}" "${replies[@]}" -j ACCEPT
 		done
 
 	done
@@ -189,7 +193,7 @@ for docker_network in ${DOCKER_NETWORKING}; do
 			for protocol in "${protocols[@]}"; do
 				iptables -A OUTPUT -o "${docker_interface}" -s "${docker_network_cidr}" -d "${target}" -p "${protocol}" --dport "${port_rule_port/-/:}" -j ACCEPT
 				# return rule
-				iptables -A INPUT -i "${docker_interface}" -s "${target}" -d "${docker_network_cidr}" -p "${protocol}" --sport "${port_rule_port/-/:}" -j ACCEPT
+				iptables -A INPUT -i "${docker_interface}" -s "${target}" -d "${docker_network_cidr}" -p "${protocol}" --sport "${port_rule_port/-/:}" "${replies[@]}" -j ACCEPT
 			done
 		done
 
@@ -203,8 +207,28 @@ iptables -A INPUT -p icmp --icmp-type echo-reply -j ACCEPT
 # accept input to local loopback
 iptables -A INPUT -i lo -j ACCEPT
 
-# accept input to tunnel adapter
-iptables -A INPUT -i "${VPN_DEVICE_TYPE}" -j ACCEPT
+# accept input to tunnel adapter: replies to what went out by it, and connections to the
+# forwarded port. PIA and ProtonVPN say which port that is once the tunnel is up, and
+# open_vpn_port in tools.sh opens it in this chain. Other providers don't, so with them all
+# ports are open but the input ones, which are for clients outside the tunnel and whose
+# replies go there (below)
+iptables -N VPN_PORT
+iptables -A INPUT -i "${VPN_DEVICE_TYPE}" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+if [[ "${VPN_PROV}" != "pia" && "${VPN_PROV}" != "protonvpn" ]]; then
+
+	for rule in "${input_rules[@]}"; do
+
+		parse_port_rule "${rule}" || continue
+		IFS=' ' read -ra protocols <<< "${port_rule_protocol:-tcp udp}"
+		for protocol in "${protocols[@]}"; do
+			iptables -A VPN_PORT -p "${protocol}" --dport "${port_rule_port/-/:}" -j DROP
+		done
+
+	done
+	iptables -A VPN_PORT -j ACCEPT
+
+fi
+iptables -A INPUT -i "${VPN_DEVICE_TYPE}" -j VPN_PORT
 
 # output iptable rules
 ###
