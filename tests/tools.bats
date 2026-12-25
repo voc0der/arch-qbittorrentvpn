@@ -140,7 +140,9 @@ VPN_USER=shown' ]]
 	dns piaproxy.net 203.0.113.20
 	export VPN_PROV=pia VPN_ENDPOINTS=swiss.pvt.site,203.0.113.9 VPN_REMOTE_SERVER=swiss.pvt.site
 	resolve_vpn_endpoints
-	[[ "$VPN_REMOTE_IP_LIST" == '203.0.113.5 203.0.113.6 203.0.113.9 198.51.100.1 203.0.113.20 198.51.100.1' ]]
+	[[ "$VPN_REMOTE_IP_LIST" == '203.0.113.5 203.0.113.6 203.0.113.9' ]]
+	# the login sites. The server list is only read through the tunnel
+	[[ "$PIA_LOGIN_IP_LIST" == '198.51.100.1 203.0.113.20' ]]
 	[[ "$(endpoint_ip swiss.pvt.site)" == 203.0.113.5 ]]
 	[[ "$(endpoint_ip www.privateinternetaccess.com)" == 198.51.100.1 ]]
 	[[ "$(endpoint_ip serverlist.piaservers.net)" == 198.51.100.1 ]]
@@ -162,6 +164,21 @@ VPN_USER=shown' ]]
 	run resolve_vpn_endpoints
 	has "Unable to resolve name 'nl.example.com', retrying"
 	[[ "$(endpoint_ip nl.example.com)" == 203.0.113.5 ]]
+}
+
+@test "resolve_vpn_endpoints opens DNS for each lookup, not for the wait between them" {
+	tools
+	stub drill 'grep -c "port 53" "$STATE/iptables/iptables-filter" >> "$STATE/during"
+		[ "$(wc -l < "$STATE/during")" -gt 2 ] && echo "nl.example.com. 300 IN A 203.0.113.5"'
+	sleep() {
+		grep -c -e '^-A' "$STATE/iptables/iptables-filter" >> "$STATE/between"
+	}
+	export VPN_PROV=custom VPN_REMOTE_SERVER=nl.example.com
+	run resolve_vpn_endpoints
+	exits 0
+	[[ "$(xargs < "$STATE/during")" == '4 4 4' ]]
+	[[ "$(xargs < "$STATE/between")" == '0 0' ]]
+	no_rule 53
 }
 
 @test "pick_vpn_endpoint moves to another region and another address" {

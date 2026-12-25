@@ -38,9 +38,6 @@ for rule in "${vpn_input_rules[@]}"; do
 done
 IFS=',' read -ra output_rules <<< "${VPN_OUTPUT}"
 
-# convert list of ip's back into an array (cannot export arrays in bash)
-IFS=' ' read -ra vpn_remote_ip_array <<< "${VPN_REMOTE_IP_LIST}"
-
 # split comma separated string into array from LAN_NETWORK env variable
 IFS=',' read -ra lan_network_array <<< "${LAN_NETWORK}"
 
@@ -130,28 +127,6 @@ for docker_network in ${DOCKER_NETWORKING}; do
 
 	# read in DOCKER_NETWORKING from tools.sh
 	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-
-	for vpn_remote_ip_item in "${vpn_remote_ip_array[@]}"; do
-
-		# note grep -e is required to indicate no flags follow to prevent -A from being incorrectly picked up
-		rule_exists=$(iptables -S | grep -e "-A INPUT -i ${docker_interface} -s ${vpn_remote_ip_item} -j ACCEPT")
-
-		if [[ -z "${rule_exists}" ]]; then
-
-			# return rule
-			iptables -A INPUT -i "${docker_interface}" -s "${vpn_remote_ip_item}" -j ACCEPT
-
-		fi
-
-	done
-
-done
-
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
-
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
 	docker_network_cidr="$(echo "${docker_network}" | cut -d ',' -f 6 )"
 
 	# VPN_INPUT: connections in to containers in the vpn network, from the entry's address
@@ -229,29 +204,6 @@ iptables -A INPUT -i "${VPN_DEVICE_TYPE}" -j VPN_PORT
 
 # output iptable rules
 ###
-
-# loop over docker adapters
-for docker_network in ${DOCKER_NETWORKING}; do
-
-	# read in DOCKER_NETWORKING from tools.sh
-	docker_interface="$(echo "${docker_network}" | cut -d ',' -f 1 )"
-
-	# iterate over remote ip address array (from start.sh) and create accept rules
-	for vpn_remote_ip_item in "${vpn_remote_ip_array[@]}"; do
-
-		# note grep -e is required to indicate no flags follow to prevent -A from being incorrectly picked up
-		rule_exists=$(iptables -S | grep -e "-A OUTPUT -o ${docker_interface} -d ${vpn_remote_ip_item} -j ACCEPT")
-
-		if [[ -z "${rule_exists}" ]]; then
-
-			# accept output to remote vpn endpoint
-			iptables -A OUTPUT -o "${docker_interface}" -d "${vpn_remote_ip_item}" -j ACCEPT
-
-		fi
-
-	done
-
-done
 
 # if iptable mangle is available (kernel module) then mark the replies from the input
 # ports, once per port, for the routing table set up above. tcp only, as it always was

@@ -10,6 +10,7 @@ setup_vpn() {
 	echo 51413 > /tmp/getvpnport
 	echo 203.0.113.77 > /tmp/getvpnextip
 	printf -- '-P %s DROP\n' INPUT FORWARD OUTPUT > /tmp/getiptables
+	reply api/v2/app/setPreferences ''
 }
 
 # watchdog [NAME=VALUE...]: runs until it has gone around LOOPS times (1). qBittorrent runs
@@ -60,6 +61,7 @@ loops() {
 	watchdog
 	has 'config file already exists'
 	[[ "$(cat "$config")" == '[BitTorrent]
+Session\InterfaceName=wg0
 Session\Interface=wg0
 Session\Port=6881
 [Preferences]
@@ -69,6 +71,44 @@ HTTPS\Enabled=true
 LocalHostAuth=false' ]]
 	[[ ! -e "${config%/*}/lockfile" && ! -e /config/qBittorrent/data/BT_backup/session.lock ]]
 	called 'https://localhost:8080/api/v2/app/setPreferences' 2
+}
+
+@test "a config that doesn't name an interface is bound to the tunnel too" {
+	setup_vpn
+	mkdir -p "${config%/*}"
+	printf '[Preferences]\nGeneral\\Locale=de' > "$config"
+	loops 1
+	watchdog
+	[[ "$(cat "$config")" == '[Preferences]
+General\Locale=de
+[BitTorrent]
+Session\InterfaceName=wg0
+Session\Interface=wg0' ]]
+	# with the VPN off there is no tunnel to bind it to
+	printf '[Preferences]\nGeneral\\Locale=de\n' > "$config"
+	watchdog VPN_ENABLED=no VPN_DEVICE_TYPE=
+	[[ "$(cat "$config")" == $'[Preferences]\nGeneral\\Locale=de' ]]
+}
+
+@test "a port qBittorrent refuses is reported, and tried again" {
+	setup_vpn
+	rm -r "$STATE/curl"/*
+	export -f reply
+	loops 3 'reply random_port ""; reply listen_port ""'
+	watchdog
+	(( $(grep -cF "didn't accept 51413 as its incoming port" <<< "$output") == 1 ))
+	# not sent the first time, as random_port was refused. Then once, and that did it
+	called 'json={"random_port": false}' 2
+	called 'json={"listen_port": 51413}' 1
+	called 'qbittorrent-nox --webui-port' 1
+	# refused only the port itself
+	setup
+	setup_vpn
+	rm -r "$STATE/curl"/*
+	reply random_port ''
+	loops 2
+	watchdog
+	(( $(grep -cF "didn't accept 51413 as its incoming port" <<< "$output") == 2 ))
 }
 
 @test "a new forwarded port reaches the running qBittorrent" {

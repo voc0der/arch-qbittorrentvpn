@@ -177,7 +177,8 @@ function run_wireguard() {
 		if [[ "${DEBUG}" == "true" ]]; then
 			echo "[debug] Running WireGuard userspace implementation 'boringtun-cli'..."
 		fi
-		if ! WG_QUICK_USERSPACE_IMPLEMENTATION=boringtun-cli WG_SUDO=1 wg-quick "${wireguard_action}" "${VPN_CONFIG}"; then
+		# WG_SUDO, which keeps it running as root, takes true or false and nothing else
+		if ! WG_QUICK_USERSPACE_IMPLEMENTATION=boringtun-cli WG_SUDO=true wg-quick "${wireguard_action}" "${VPN_CONFIG}"; then
 			echo "[warn] Failed to bring '${wireguard_action}' WireGuard userspace implementation 'boringtun-cli'"
 			return 1
 		fi
