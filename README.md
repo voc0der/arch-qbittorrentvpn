@@ -3,6 +3,7 @@
 [![Since](https://img.shields.io/badge/since-10%2F30%2F2026-2563EB?style=flat-square&logo=github&logoColor=white)](https://github.com/voc0der/arch-qbittorrentvpn)
 [![License](https://img.shields.io/github/license/voc0der/arch-qbittorrentvpn?label=&style=flat-square&logo=opensourceinitiative)](LICENSE)
 [![Build](https://img.shields.io/github/actions/workflow/status/voc0der/arch-qbittorrentvpn/publish-ghcr.yml?branch=main&label=build&style=flat-square&logo=githubactions)](https://github.com/voc0der/arch-qbittorrentvpn/actions/workflows/publish-ghcr.yml)
+[![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen?style=flat-square&logo=gnubash&logoColor=white)](CONTRIBUTING.md#unit-tests-and-coverage)
 [![Image](https://img.shields.io/badge/ghcr.io-arch--qbittorrentvpn-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/voc0der/arch-qbittorrentvpn/pkgs/container/arch-qbittorrentvpn)
 
 qBittorrent behind a WireGuard tunnel, with an iptables kill switch that blocks all traffic while the tunnel is down. On PIA and ProtonVPN it requests a forwarded port, keeps it alive, and sets qBittorrent's listening port to match whenever it changes. Set `ENABLE_QBITTORRENT=no` and the same image runs as a plain VPN container that other containers share.

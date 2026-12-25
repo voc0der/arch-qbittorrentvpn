@@ -16,6 +16,7 @@ on:
       - Gitleaks
       - publish ghcr image
       - ShellCheck
+      - Tests
       - zizmor
     types: [completed]
     # Renovate's branches, as branchPrefix in .github/renovate.json5 names them.
