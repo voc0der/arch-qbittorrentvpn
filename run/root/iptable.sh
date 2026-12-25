@@ -201,9 +201,6 @@ for docker_network in ${DOCKER_NETWORKING}; do
 
 done
 
-# accept input icmp (ping)
-iptables -A INPUT -p icmp --icmp-type echo-reply -j ACCEPT
-
 # accept input to local loopback
 iptables -A INPUT -i lo -j ACCEPT
 
@@ -271,9 +268,6 @@ if [[ "${iptable_mangle_exit_code}" == 0 ]]; then
 	done
 
 fi
-
-# accept output for icmp (ping)
-iptables -A OUTPUT -p icmp --icmp-type echo-request -j ACCEPT
 
 # accept output from local loopback adapter
 iptables -A OUTPUT -o lo -j ACCEPT
