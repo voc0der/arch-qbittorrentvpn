@@ -312,6 +312,17 @@ jobs:
           IMAGE: ${{ env.APP_NAME }}:test
         run: .github/scripts/test-vpn.sh "$IMAGE"
 
+      # Ubuntu's AppArmor profile for wg-quick lets it read configs in /etc/wireguard only.
+      # It goes by the program's path, so it holds inside a privileged container too, where
+      # the config is in /config, and the tunnel can't come up.
+      - name: Unload the runner's WireGuard profiles
+        run: |
+          for profile in wg wg-quick; do
+            if [[ -f "/etc/apparmor.d/$profile" ]]; then
+              sudo apparmor_parser --remove "/etc/apparmor.d/$profile"
+            fi
+          done
+
       # With the VPN on and a tunnel that works, to a stand-in for the provider: a peer has
       # to reach qBittorrent's forwarded port and nothing else, and the VPN_INPUT and
       # VPN_OUTPUT ports can't be a way around the rules. See .github/scripts/test-tunnel.sh.
