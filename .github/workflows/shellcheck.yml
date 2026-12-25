@@ -11,6 +11,8 @@ on:
   push:
     branches: [main]
     paths: ['**.sh', '.shellcheckrc', '.github/workflows/shellcheck.yml']
+  # publish-ghcr.yml runs it before it publishes
+  workflow_call:
   workflow_dispatch:
 
 permissions:

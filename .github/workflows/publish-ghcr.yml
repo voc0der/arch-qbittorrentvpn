@@ -23,6 +23,9 @@
 # (.github/scripts/release-notes.sh). A release made by hand (vX.Y.Z, published on
 # GitHub) builds that version, and the same details are added below its notes.
 #
+# The unit tests and ShellCheck have to pass too before anything is tagged. Nothing makes a
+# push to main wait for their own workflows, so the runs that publish call them here.
+#
 # A pull request that changes the image builds and smoke-tests it the same way on
 # both architectures, and stops there: nothing logs in to the registry or pushes.
 
@@ -183,6 +186,21 @@ jobs:
           workflow_file=${WORKFLOW_REF%@*}
           workflow_file=${workflow_file##*/}
           gh api --method PUT "repos/$REPO/actions/workflows/$workflow_file/enable"
+
+  # Next to the build, for the merge job to wait for. A pull request runs both by itself.
+  tests:
+    needs: check
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.check.result == 'skipped' || needs.check.outputs.rebuild == 'true') }}
+    uses: $/.github/workflows/tests.yml
+    permissions:
+      contents: read
+
+  shellcheck:
+    needs: check
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.check.result == 'skipped' || needs.check.outputs.rebuild == 'true') }}
+    uses: $/.github/workflows/shellcheck.yml
+    permissions:
+      contents: read
 
   build:
     name: build (${{ matrix.arch }})
@@ -406,9 +424,9 @@ jobs:
 
   merge:
     name: publish multi-arch tags
-    needs: [version, build]
+    needs: [version, tests, shellcheck, build]
     # Explicit because a skipped check job further up would otherwise skip this one.
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && needs.shellcheck.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
