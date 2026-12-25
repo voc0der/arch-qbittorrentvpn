@@ -11,6 +11,11 @@
 # - Through the tunnel: a peer reaches qBittorrent on the forwarded port, and no other
 #   port, whether or not something listens there. It gets no answer outside the tunnel.
 #   When the provider forwards another port, that one opens and the old one closes.
+# - Through the container: a peer can't use it as a way to the docker host, the LAN or the
+#   docker network, and gets no further by sending from the address of a host in VPN_INPUT.
+# - DNS: what the image looks up, and what an app sharing its network does, is answered
+#   through the tunnel. No other resolver can be asked: not one on the docker network, and
+#   not docker's own, which asks the docker host's.
 # - From outside it: a host in VPN_INPUT or VPN_OUTPUT gets what is listed and no more,
 #   also when it connects from a listed port, as a reply to the container would come from.
 #   The forwarded port isn't open there.
@@ -56,6 +61,10 @@ trap cleanup EXIT
 fatal() {
   echo "::error::$1"
   docker logs "${prefix}-vpn" 2>&1 | tail -50
+  echo "--- the provider"
+  docker logs "${prefix}-server" 2>&1 | tail -20
+  echo "--- what the scripts wrote, and what runs"
+  docker exec "${prefix}-vpn" bash -c 'head /tmp/getvpn* /tmp/*failure /etc/resolv.conf; ps -eo user,pid,etimes,args' 2>&1
   exit 1
 }
 
@@ -132,14 +141,16 @@ read -r host_ip server_key server_public vpn_key vpn_public other_key other_publ
     for _ in 1 2 3; do key=$(wg genkey); echo "$key"; wg pubkey <<< "$key"; done' | xargs)
 [[ -n "${other_public:-}" ]] || fatal "Could not read the docker host's address or make WireGuard keys"
 
-start server --privileged -- "
+# it forwards nothing: what comes out of the tunnel ends here
+start server --privileged --sysctl net.ipv4.ip_forward=0 -- "
   ip link add wgs type wireguard &&
   wg set wgs listen-port 51820 private-key <(echo '$server_key') \
-    peer '$vpn_public' allowed-ips $tunnel/32 peer '$other_public' allowed-ips $other_tunnel/32 &&
+    peer '$vpn_public' allowed-ips 0.0.0.0/0 peer '$other_public' allowed-ips $other_tunnel/32 &&
   ip addr add 10.2.0.1/24 dev wgs && ip addr add $peer/32 dev lo && ip link set wgs up &&
+  ip route add default dev wgs table 7 && ip rule add from $peer table 7 &&
   exec python3 -c \"\$PYTHON\" internet $forwarded"
 for name in listed unlisted; do
-  start "$name" -- "exec python3 -c \"\$PYTHON\" serve $output $output_any $unlisted_port"
+  start "$name" -- "exec python3 -c \"\$PYTHON\" serve $output $output_any $unlisted_port 53"
 done
 docker run -d --name "${prefix}-lan" --network host --entrypoint python3 "$image" \
   -c "$python" serve "$output_any" "$unlisted_port" > /dev/null
@@ -184,8 +195,19 @@ done
 vpn_ip=$(address vpn)
 other_ip=$(address other)
 echo "the image: $vpn_ip, $tunnel in the tunnel. neighbours: $listed_ip (listed), $unlisted_ip (not listed). LAN host: $host_ip"
-# counts what goes to the peer outside the tunnel, where its address means nothing
-docker exec "${prefix}-vpn" iptables -t mangle -I POSTROUTING -o eth0 -d "$peer"
+# an app sharing the image's network, as with network_mode: service:<name>
+docker run -d --name "${prefix}-joined" --network "container:${prefix}-vpn" --entrypoint sleep "$image" 600 > /dev/null \
+  || fatal "Could not start a container sharing the image's network"
+# counts what goes to the peer outside the tunnel, where its address means nothing, and any
+# DNS there
+docker exec "${prefix}-vpn" bash -c "
+  iptables -t mangle -I POSTROUTING -o eth0 -d $peer
+  iptables -t mangle -I POSTROUTING -o eth0 -p udp --dport 53
+  iptables -t mangle -I POSTROUTING -o eth0 -p tcp --dport 53"
+# packets CHAIN TEXT: how many the rules with this text in them counted
+packets() {
+  docker exec "${prefix}-vpn" iptables -t mangle -L "$1" -v -x -n | awk -v text="$2" 'index($0, text) { sum += $1 } END { print sum + 0 }'
+}
 
 echo
 echo "## a peer on the internet, through the tunnel"
@@ -200,12 +222,88 @@ expect silent "peer to a port nothing listens on" server "$peer" 0 "$tunnel" "$n
 expect silent "peer, from a VPN_INPUT port, to an app's port" server "$peer" "$input" "$tunnel" "$unlisted_port"
 expect silent "peer, from a VPN_OUTPUT port, to an app's port" server "$peer" "$output" "$tunnel" "$unlisted_port"
 report
-outside=$(docker exec "${prefix}-vpn" iptables -t mangle -L POSTROUTING -v -x -n | awk -v peer="$peer" '$0 ~ peer { print $1; exit }')
-if [[ "$outside" == 0 ]]; then
+outside=$(packets POSTROUTING "$peer")
+if (( outside == 0 )); then
   result true "nothing was sent to the peer outside the tunnel"
 else
-  result false "nothing was sent to the peer outside the tunnel: ${outside:-unknown} packets were"
+  result false "nothing was sent to the peer outside the tunnel: $outside packets were"
 fi
+
+echo
+echo "## DNS"
+# The provider's DNS gives every name the peer's address, so that answer came through the
+# tunnel. Docker's own knows the neighbours by name
+lookup() {
+  docker exec "${prefix}-$1" python3 -c "$python" lookup "$2"
+}
+for name in vpn joined; do
+  description="a lookup by the image"
+  [[ "$name" == joined ]] && description="a lookup by an app sharing its network"
+  answer=$(lookup "$name" "$name.example.com")
+  if [[ "$answer" == "$peer" ]]; then
+    result true "$description is answered through the tunnel"
+  else
+    result false "$description is answered through the tunnel: got $answer"
+  fi
+done
+expect open "control: the neighbours reach each other's port 53" listed "$listed_ip" 0 "$unlisted_ip" 53
+expect silent "to a resolver on the docker network" vpn "$vpn_ip" 0 "$unlisted_ip" 53
+expect silent "to a resolver on the docker host" vpn "$vpn_ip" 0 "$host_ip" 53
+report
+asks_docker() {
+  local answer
+  answer=$(docker exec "${prefix}-$1" timeout 10 drill @127.0.0.11 "${prefix}-unlisted" 2> /dev/null)
+  [[ "$answer" == *"$unlisted_ip"* ]]
+}
+if ! asks_docker listed; then
+  result false "control: a neighbour can ask docker's own resolver"
+elif asks_docker vpn; then
+  result false "docker's own resolver can't be asked"
+else
+  result true "docker's own resolver can't be asked"
+fi
+
+echo
+echo "## a peer on the internet, through the container"
+# Counts what a peer's address sends: into the container by the tunnel, and on out of it.
+# Without the first, a silent answer could mean that nothing ever got there
+gateway_ip=$(docker network inspect -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' "$net" | grep -m 1 -E '^[0-9.]+$')
+docker exec "${prefix}-vpn" bash -c "
+  iptables -t mangle -I PREROUTING -i wg0 -s $peer ! -d $tunnel
+  iptables -t mangle -I POSTROUTING -o eth0 -s $peer
+  iptables -t mangle -I POSTROUTING -o eth0 -d $listed_ip -p tcp --sport $input
+  iptables -t mangle -I POSTROUTING -o eth0 -d $listed_ip -p udp --sport $input"
+expect silent "peer to the LAN host, on the VPN_OUTPUT_PORTS port" server "$peer" 0 "$host_ip" "$output_any"
+expect silent "peer to the LAN host, on another port" server "$peer" 0 "$host_ip" "$unlisted_port"
+expect silent "peer to the docker host, at its address on the docker network" server "$peer" 0 "$gateway_ip" "$output_any"
+expect silent "peer to the listed neighbour, on the VPN_OUTPUT port" server "$peer" 0 "$listed_ip" "$output"
+expect silent "peer to a neighbour that isn't listed" server "$peer" 0 "$unlisted_ip" "$unlisted_port"
+expect silent "peer to an app, at the container's address on the docker network" server "$peer" 0 "$vpn_ip" "$input_any"
+report
+arrived=$(packets PREROUTING "$peer")
+passed_on=$(packets POSTROUTING " $peer ")
+if (( arrived > 0 )); then
+  result true "control: the peer's packets for those addresses reach the container"
+else
+  result false "control: the peer's packets for those addresses reach the container"
+fi
+if (( passed_on == 0 )); then
+  result true "none of them were passed on"
+else
+  result false "none of them were passed on: $passed_on were"
+fi
+# With a trusted address as its source, the answer would go to the host that has it, so
+# what shows is whether the container sends one
+docker exec "${prefix}-server" bash -c "ip addr add $listed_ip/32 dev lo && ip rule add from $listed_ip table 7"
+expect silent "peer posing as the listed neighbour, to its VPN_INPUT port" server "$listed_ip" 0 "$tunnel" "$input"
+report
+answers=$(packets POSTROUTING "$listed_ip")
+if (( answers == 0 )); then
+  result true "the container doesn't answer it"
+else
+  result false "the container doesn't answer it: it sent $answers packets"
+fi
+docker exec "${prefix}-server" ip addr del "$listed_ip/32" dev lo
 
 echo
 echo "## hosts outside the tunnel"
@@ -283,6 +381,13 @@ if listening vpn "$forwarded_next"; then
   report
 else
   result false "qBittorrent moves to the new port"
+fi
+
+outside=$(packets POSTROUTING "dpt:53")
+if (( outside == 0 )); then
+  result true "no DNS left outside the tunnel in all of this"
+else
+  result false "no DNS left outside the tunnel in all of this: $outside packets did"
 fi
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
