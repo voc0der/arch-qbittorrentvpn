@@ -9,6 +9,17 @@ function edit_qbittorrent_config() {
 	sed -i -e "s~^Session\\\\Interface\=.*~Session\\\\Interface\=${VPN_DEVICE_TYPE}~g" "${qbittorrent_config}"
 	sed -i -e "s~^Session\\\\InterfaceName\=.*~Session\\\\InterfaceName\=${VPN_DEVICE_TYPE}~g" "${qbittorrent_config}"
 
+	# a config from another install may have no such lines to edit, and qbittorrent then uses
+	# every interface
+	if [[ "${VPN_ENABLED}" == "yes" ]]; then
+		for interface_setting in 'Session\\Interface' 'Session\\InterfaceName'; do
+			if ! grep -q "^${interface_setting}=" "${qbittorrent_config}"; then
+				grep -q '^\[BitTorrent\]' "${qbittorrent_config}" || printf '\n[BitTorrent]\n' >> "${qbittorrent_config}"
+				sed -i "/^\[BitTorrent\]/a ${interface_setting}=${VPN_DEVICE_TYPE}" "${qbittorrent_config}"
+			fi
+		done
+	fi
+
 	# forcibly set allow anonymous access from localhost to api (used to change incoming port)
 	# note qbittorrent 5.3+ moved this from '[Preferences] WebUI\LocalHostAuth' to '[WebUI] LocalHostAuth'
 	sed -i -E 's~^((WebUI\\)?LocalHostAuth)=.*~\1=false~g' "${qbittorrent_config}"
@@ -59,14 +70,23 @@ function configure_incoming_port(){
 			web_protocol="http"
 		fi
 
-		# note -k flag required to support insecure connection (self signed certs) when https used
-		curl -k -i -X POST -d "json={\"random_port\": false}" "${web_protocol}://localhost:${WEBUI_PORT}/api/v2/app/setPreferences" &> /dev/null
-		curl -k -i -X POST -d "json={\"listen_port\": ${VPN_INCOMING_PORT}}" "${web_protocol}://localhost:${WEBUI_PORT}/api/v2/app/setPreferences" &> /dev/null
+		api_url="${web_protocol}://localhost:${WEBUI_PORT}/api/v2/app/setPreferences"
 
-		# set qbittorrent port to current vpn port (used when checking for changes on next run)s
-		# watchdog.sh sources this file and reads qbittorrent_port
-		# shellcheck disable=SC2034
-		qbittorrent_port="${VPN_INCOMING_PORT}"
+		# note -k flag required to support insecure connection (self signed certs) when https used
+		if curl -k -s -f --max-time 30 -X POST -d "json={\"random_port\": false}" "${api_url}" &> /dev/null &&
+			curl -k -s -f --max-time 30 -X POST -d "json={\"listen_port\": ${VPN_INCOMING_PORT}}" "${api_url}" &> /dev/null; then
+
+			# set qbittorrent port to current vpn port (used when checking for changes on next run)
+			# watchdog.sh sources this file and reads qbittorrent_port
+			# shellcheck disable=SC2034
+			qbittorrent_port="${VPN_INCOMING_PORT}"
+
+		else
+
+			# qbittorrent_port stays as it was, so watchdog.sh finds them different next time too
+			echo "[warn] qBittorrent didn't accept ${VPN_INCOMING_PORT} as its incoming port, trying again in 30 secs. Its option 'Bypass authentication for clients on localhost' has to be on; a restart of the container turns it on"
+
+		fi
 
 	fi
 
