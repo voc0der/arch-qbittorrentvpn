@@ -135,6 +135,7 @@ fake_iptables() {
 			case "$action" in
 				-P) sed -i "s/^-P $2 .*/-P $2 $3/" "$rules" ;;
 				-A|-I) shift; echo "-A $*" >> "$rules" ;;
+				-C) shift; grep -qxF -e "-A $*" "$rules" || exit 1 ;;
 				-D) shift; grep -vxF -e "-A $*" "$rules" > "$rules.new"; mv "$rules.new" "$rules" ;;
 				-N) echo "-N $2" >> "$rules" ;;
 				-F) sed -i "/^-A $2 /d" "$rules" ;;

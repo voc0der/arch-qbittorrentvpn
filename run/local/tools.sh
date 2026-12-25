@@ -152,6 +152,37 @@ function get_docker_networking() {
 
 }
 
+# opens (-I) or closes (-D) dns outside the tunnel, for resolve_vpn_endpoints
+function name_resolution() {
+
+	local rule_flag="${1}"
+
+	# permit queries to docker internal name server via any port
+	#
+	# note no port specified as docker randomises the port, run command 'iptables -L -v -t nat' to view docker internal
+	# chain showing randomised port
+	#
+	# decent article discussing docker dns https://alex-v.blog/2019/12/13/quirks-of-dns-traffic-with-docker-compose/
+	#
+	iptables "${rule_flag}" INPUT -s 127.0.0.11/32 -j ACCEPT
+	iptables "${rule_flag}" INPUT -d 127.0.0.11/32 -j ACCEPT
+
+	iptables "${rule_flag}" OUTPUT -s 127.0.0.11/32 -j ACCEPT
+	iptables "${rule_flag}" OUTPUT -d 127.0.0.11/32 -j ACCEPT
+
+	# permit name resolution on port 53 for any ip
+	#
+	# note no ip specified due to the fact that a user can specify the name servers via docker and the query will then be
+	# sent to 127.0.0.11 and forwarded onto the defined name servers
+	#
+	iptables "${rule_flag}" INPUT -p tcp -m tcp --sport 53 -j ACCEPT
+	iptables "${rule_flag}" INPUT -p udp -m udp --sport 53 -j ACCEPT
+
+	iptables "${rule_flag}" OUTPUT -p tcp -m tcp --dport 53 -j ACCEPT
+	iptables "${rule_flag}" OUTPUT -p udp -m udp --dport 53 -j ACCEPT
+
+}
+
 # this function resolves name to ip address and writes out to /etc/hosts, we do this as we block
 # all name lookups on the lan to prevent ip leakage and thus must be able to resolve all vpn
 # endpoints that we may connect to.
@@ -164,6 +195,7 @@ function resolve_vpn_endpoints() {
 	local vpn_remote_item_dns_answer
 	local vpn_remote_ip_array
 	local vpn_remote_array
+	local pia_login_ip_array=()
 
 	# split comma separated string into list from VPN_ENDPOINTS variable (init.sh), every
 	# region the connection may move to (pick_vpn_endpoint)
@@ -205,7 +237,11 @@ function resolve_vpn_endpoints() {
 				# resolve hostname to ip address(es)
 				# note grep -m 8 is used to limit number of returned ip's per host to
 				# 8 to reduce the change of hitting 64 remote options for openvpn
+				# anything in here can use dns while it's open, so it's open for the lookup alone, not
+				# for the wait before the next try
+				name_resolution '-I'
 				vpn_remote_item_dns_answer=$(drill -a -4 "${vpn_remote_server}" | grep -v 'SERVER' | grep -m 8 -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' | xargs)
+				name_resolution '-D'
 
 				# check answer is not blank, if it is blank assume bad ns
 				if [[ -n "${vpn_remote_item_dns_answer}" ]]; then
@@ -214,10 +250,15 @@ function resolve_vpn_endpoints() {
 						echo "[debug] DNS operational, we can resolve name '${vpn_remote_server}' to address '${vpn_remote_item_dns_answer}'" | ts '%Y-%m-%d %H:%M:%.S'
 					fi
 
-					# append remote server ip addresses to the string using comma separators
+					# the addresses to let past the kill switch, by what is used on them. the server
+					# list isn't among them, as it's only read through the tunnel
 					# split on purpose: the answer is ipv4 addresses separated by spaces, with no glob characters
 					# shellcheck disable=SC2206
-					vpn_remote_ip_array+=(${vpn_remote_item_dns_answer})
+					if [[ "${vpn_remote_server}" == "www.privateinternetaccess.com" || "${vpn_remote_server}" == "piaproxy.net" ]]; then
+						pia_login_ip_array+=(${vpn_remote_item_dns_answer})
+					elif [[ "${vpn_remote_server}" != "serverlist.piaservers.net" ]]; then
+						vpn_remote_ip_array+=(${vpn_remote_item_dns_answer})
+					fi
 
 					# filter out pia website (used for wireguard token) and serverlist (used to generate list of endpoints
 					# with port forwarding enabled) as we do not need to rotate the ip for these and in fact rotating pia
@@ -272,6 +313,7 @@ function resolve_vpn_endpoints() {
 
 	# assign array to string (cannot export array in bash) and export for use with other scripts
 	export VPN_REMOTE_IP_LIST="${vpn_remote_ip_array[*]}"
+	export PIA_LOGIN_IP_LIST="${pia_login_ip_array[*]}"
 }
 
 # wait for valid ip for vpn adapter - blocking

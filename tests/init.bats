@@ -60,9 +60,12 @@ exported() {
 	grep -q 'Starting Supervisor' /config/supervisord.log
 }
 
-@test "the kill switch is on before supervisor starts" {
+@test "the kill switch is on before anything else" {
+	# usermod is the first thing init.sh does. /config's ownership, which can take long, is next
+	stub usermod 'cat "$STATE"/iptables/ip*tables-filter > "$STATE/rules-at-first"'
 	boot
 	started
+	[[ "$(sort "$STATE/rules-at-first" | uniq -c | xargs)" == '2 -P FORWARD DROP 2 -P INPUT DROP 2 -P OUTPUT DROP' ]]
 	rule '-P INPUT DROP'
 	rule '-P FORWARD DROP'
 	rule '-P OUTPUT DROP'
@@ -100,6 +103,7 @@ exported() {
 	exported VPN_ENABLED no
 	has 'YOU WILL NOT BE SECURE'
 	not_called iptables
+	not_called ip6tables
 }
 
 @test "ENABLE_QBITTORRENT=no runs the VPN only" {
@@ -145,6 +149,8 @@ exported() {
 	stub ifconfig 'echo "docker0: flags=4099<UP>  mtu 1500"'
 	boot
 	stopped "Network type detected as 'Host'"
+	# the policies would cut off the host itself
+	not_called iptables
 }
 
 @test "a missing /config stops it" {

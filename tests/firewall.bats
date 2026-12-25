@@ -1,19 +1,21 @@
-# run/root/iptable-init.sh and iptable.sh: the kill switch, and what it lets through
+# run/root/iptable-drop.sh, iptable-init.sh and iptable.sh: the kill switch, and what it lets
+# through
 load helper
 
-# before: iptable-init.sh, run by init.sh before the settings are read
+# before: iptable-drop.sh, with which init.sh starts, and iptable-init.sh, which it runs once
+# the VPN's settings are read
 before() {
-	run env VPN_PROV="${VPN_PROV:-custom}" VPN_REMOTE_SERVER=nl.example.com VPN_DEVICE_TYPE=wg0 NAME_SERVERS='1.1.1.1, 9.9.9.9' "$@" \
-		bash /root/iptable-init.sh
+	run env VPN_PROV=custom VPN_REMOTE_SERVER=nl.example.com VPN_REMOTE_PORT=51820 VPN_DEVICE_TYPE=wg0 NAME_SERVERS='1.1.1.1, 9.9.9.9' "$@" \
+		bash -c 'source /root/iptable-drop.sh; source /root/iptable-init.sh'
 }
 
 # firewall [NAME=VALUE...]: iptable.sh, run by wireguard.sh before the tunnel comes up
 firewall() {
 	run env VPN_PROV=pia ENABLE_QBITTORRENT=no WEBUI_PORT=8080 LAN_NETWORK=192.168.1.0/24 VPN_DEVICE_TYPE=wg0 KILLSWITCH_SETTING=strict \
-		VPN_REMOTE_IP_LIST=203.0.113.5 "$@" bash /root/iptable.sh
+		"$@" bash /root/iptable.sh
 }
 
-@test "before the tunnel only the VPN endpoint can be reached" {
+@test "before the tunnel only the VPN endpoint can be reached, on WireGuard's port" {
 	dns nl.example.com 203.0.113.5 203.0.113.6
 	before DEBUG=true
 	exits 0
@@ -24,14 +26,33 @@ firewall() {
 	grep -qx -- '-P OUTPUT DROP' "$STATE/iptables/ip6tables-filter"
 	# all the rules there are: the ones that let names resolve are gone again
 	[[ "$(grep '^-A' "$STATE/iptables/iptables-filter" | sort)" == "$(sort <<-'RULES'
-		-A INPUT -i eth0 -s 203.0.113.5 -j ACCEPT
-		-A INPUT -i eth0 -s 203.0.113.6 -j ACCEPT
-		-A OUTPUT -o eth0 -d 203.0.113.5 -j ACCEPT
-		-A OUTPUT -o eth0 -d 203.0.113.6 -j ACCEPT
+		-A INPUT -i eth0 -s 203.0.113.5 -p udp --sport 51820 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+		-A INPUT -i eth0 -s 203.0.113.6 -p udp --sport 51820 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+		-A OUTPUT -o eth0 -d 203.0.113.5 -p udp --dport 51820 -j ACCEPT
+		-A OUTPUT -o eth0 -d 203.0.113.6 -p udp --dport 51820 -j ACCEPT
 	RULES
 	)" ]]
-	called 'iptables -I OUTPUT -p udp -m udp --dport 53 -j ACCEPT'
 	[[ "$(cat /etc/resolv.conf)" == $'nameserver 1.1.1.1\nnameserver 9.9.9.9' ]]
+}
+
+@test "PIA's login sites are reached on https only, and its server list not at all" {
+	# two names with one address between them, as Cloudflare may give
+	dns ch.example.com 203.0.113.5
+	dns www.privateinternetaccess.com 203.0.113.20
+	dns piaproxy.net 203.0.113.20 203.0.113.21
+	dns serverlist.piaservers.net 203.0.113.30
+	before VPN_PROV=pia VPN_REMOTE_SERVER=ch.example.com VPN_REMOTE_PORT=1337
+	exits 0
+	[[ "$(grep '^-A OUTPUT' "$STATE/iptables/iptables-filter" | sort)" == "$(sort <<-'RULES'
+		-A OUTPUT -o eth0 -d 203.0.113.5 -p udp --dport 1337 -j ACCEPT
+		-A OUTPUT -o eth0 -d 203.0.113.5 -p tcp --dport 1337 -j ACCEPT
+		-A OUTPUT -o eth0 -d 203.0.113.20 -p tcp --dport 443 -j ACCEPT
+		-A OUTPUT -o eth0 -d 203.0.113.21 -p tcp --dport 443 -j ACCEPT
+	RULES
+	)" ]]
+	# and in come their replies, nothing else
+	[[ "$(grep -c '^-A INPUT' "$STATE/iptables/iptables-filter")" == 4 ]]
+	[[ "$(grep -c '^-A INPUT .* --sport [0-9]* -m conntrack --ctstate ESTABLISHED -j ACCEPT$' "$STATE/iptables/iptables-filter")" == 4 ]]
 }
 
 @test "the legacy backend is used where nft doesn't work, and without either it stops" {
@@ -60,15 +81,13 @@ firewall() {
 	has 'iptables default policies not available'
 }
 
-@test "with nothing listed only the tunnel and the endpoint are open" {
+@test "with nothing listed only the tunnel is open, next to what iptable-init.sh allowed" {
 	firewall DEBUG=true
 	exits 0
 	[[ "$(grep '^-A' "$STATE/iptables/iptables-filter" | sort)" == "$(sort <<-'RULES'
-		-A INPUT -i eth0 -s 203.0.113.5 -j ACCEPT
 		-A INPUT -i lo -j ACCEPT
 		-A INPUT -i wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 		-A INPUT -i wg0 -j VPN_PORT
-		-A OUTPUT -o eth0 -d 203.0.113.5 -j ACCEPT
 		-A OUTPUT -d 127.0.0.11/32 -j DROP
 		-A OUTPUT -o lo -j ACCEPT
 		-A OUTPUT -o wg0 -j ACCEPT

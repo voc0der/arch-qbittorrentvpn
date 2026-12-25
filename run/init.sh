@@ -11,6 +11,37 @@ set -e
 # redirect new file descriptors and then tee stdout & stderr to supervisor log and console (captures output from this script)
 exec 3>&1 4>&2 &> >(tee -a /config/supervisord.log)
 
+# check for presence of network interface docker0
+check_network=$(ifconfig | grep docker0 || true)
+
+# if network interface docker0 is present then we are running in host mode and thus must exit
+if [[ ! -z "${check_network}" ]]; then
+	echo "[crit] Network type detected as 'Host', this will cause major issues, please stop the container and switch back to 'Bridge' mode" | ts '%Y-%m-%d %H:%M:%.S' && exit 1
+fi
+
+export VPN_ENABLED=$(echo "${VPN_ENABLED,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
+if [[ ! -z "${VPN_ENABLED}" ]]; then
+	if [ "${VPN_ENABLED}" != "no" ]; then
+		export VPN_ENABLED="yes"
+		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
+	else
+		export VPN_ENABLED="no"
+		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
+		echo "[warn] !!IMPORTANT!! VPN IS SET TO DISABLED', YOU WILL NOT BE SECURE" | ts '%Y-%m-%d %H:%M:%.S'
+	fi
+else
+	echo "[warn] VPN_ENABLED not defined,(via -e VPN_ENABLED), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
+	export VPN_ENABLED="yes"
+fi
+
+# The kill switch goes on before anything else. Containers that share this one's network
+# start as soon as this one has, and until then they reach the internet directly. Not before
+# the check above: on the host's own network it would cut off the host
+if [[ "${VPN_ENABLED}" == "yes" ]]; then
+	# shellcheck source=root/iptable-drop.sh
+	source /root/iptable-drop.sh
+fi
+
 cat << "EOF"
 Created by...
 ___.   .__       .__
@@ -167,14 +198,6 @@ fi
 
 
 
-# check for presence of network interface docker0
-check_network=$(ifconfig | grep docker0 || true)
-
-# if network interface docker0 is present then we are running in host mode and thus must exit
-if [[ ! -z "${check_network}" ]]; then
-	echo "[crit] Network type detected as 'Host', this will cause major issues, please stop the container and switch back to 'Bridge' mode" | ts '%Y-%m-%d %H:%M:%.S' && exit 1
-fi
-
 # shellcheck source=local/tools.sh
 source tools.sh
 
@@ -212,21 +235,6 @@ if [[ -n "${EXTRA_HOSTS}" ]]; then
 	for extra_hosts_line in "${extra_hosts_lines[@]}"; do
 		grep -qxF "${extra_hosts_line}" '/etc/hosts' || echo "${extra_hosts_line}" >> '/etc/hosts'
 	done
-fi
-
-export VPN_ENABLED=$(echo "${VPN_ENABLED,,}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')
-if [[ ! -z "${VPN_ENABLED}" ]]; then
-	if [ "${VPN_ENABLED}" != "no" ]; then
-		export VPN_ENABLED="yes"
-		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
-	else
-		export VPN_ENABLED="no"
-		echo "[info] VPN_ENABLED defined as '${VPN_ENABLED}'" | ts '%Y-%m-%d %H:%M:%.S'
-		echo "[warn] !!IMPORTANT!! VPN IS SET TO DISABLED', YOU WILL NOT BE SECURE" | ts '%Y-%m-%d %H:%M:%.S'
-	fi
-else
-	echo "[warn] VPN_ENABLED not defined,(via -e VPN_ENABLED), defaulting to 'yes'" | ts '%Y-%m-%d %H:%M:%.S'
-	export VPN_ENABLED="yes"
 fi
 
 if [[ "${VPN_ENABLED}" == "yes" ]]; then
@@ -395,7 +403,7 @@ if [[ "${VPN_ENABLED}" == "yes" ]]; then
 		export NAME_SERVERS="1.1.1.1,1.0.0.1"
 	fi
 
-	# resolve vpn endpoints, drop all, allow vpn endpoints, if client pia then also allow pia api and pia website
+	# resolve vpn endpoints and allow them, if client pia then also pia api and pia website
 	source /root/iptable-init.sh
 
 	export LAN_NETWORK=$(echo "${LAN_NETWORK}" | sed -e 's~^[ \t]*~~;s~[ \t]*$~~')

@@ -134,6 +134,7 @@ Peers that come in through the tunnel can connect only to the port PIA or Proton
 - **WireGuard only.** OpenVPN is gone, along with `VPN_OPTIONS`. `VPN_CLIENT` can be left out; any value other than `wireguard` stops the container with an error.
 - **No Privoxy or microsocks.** `ENABLE_PRIVOXY`, `ENABLE_SOCKS`, `SOCKS_USER`, `SOCKS_PASS` and ports 8118/9118 are gone; setting them does nothing.
 - **`ENABLE_QBITTORRENT`** replaces arch-privoxyvpn as a VPN-only container.
+- **A tighter kill switch.** It goes on before anything else at startup, so containers sharing the network can't get out ahead of it. The VPN servers and PIA's login sites are open outside the tunnel on the ports in use only, not on every port, and DNS only while a server's name is being looked up.
 - **PIA failover.** A failed connection is retried at a random other address, or with `VPN_ENDPOINTS` a random other region, rather than at the same server. A PIA answer with no server key is no longer written into `wg0.conf`, where it left a blank `PublicKey`.
 - **No AUR at startup.** The example startup script installs packages from the Arch repositories only.
 - **qBittorrent 5.3** config layout: HTTPS detection and localhost auth.
