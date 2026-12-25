@@ -14,7 +14,7 @@ For what the image does and how to configure it, see [README.md](./README.md).
 - PR titles: `fix(scope): summary`, `feat(scope): summary`, `refactor(scope): summary`
 
 Scopes in use: `build` (the Dockerfile and `build/`), `scripts` (`run/`), `config`
-(`config/`), `ci` (`.github/`), `deps` and `docs`. Renovate follows them too: its branches
+(`config/`), `ci` (`.github/` and `tests/`), `deps` and `docs`. Renovate follows them too: its branches
 are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
 
 ## Before Opening a PR
@@ -24,6 +24,13 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   ```bash
   image="$(sed -n 's/^ *SHELLCHECK_IMAGE: //p' .github/workflows/shellcheck.yml)"
   git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$image" --severity=warning
+  ```
+
+- Run the unit tests when a script in `run/` changes (see
+  [Unit tests and coverage](#unit-tests-and-coverage)):
+
+  ```bash
+  tests/coverage.sh
   ```
 
 - Build the image and start it when anything that goes into it changes:
@@ -57,6 +64,32 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   The tunnel never connects, so test a change to how it connects against your provider too.
 
 - Run zizmor when a workflow changes (see [zizmor](#zizmor)).
+
+## Unit tests and coverage
+
+[tests/](tests) covers the scripts in `run/`, everything the container runs from init.sh
+on. [tests/coverage.sh](tests/coverage.sh) runs them in containers, a `*.bats` file in
+each and all at once, prints the coverage of each script with the lines it missed, and
+takes under a minute. [Tests](.github/workflows/tests.yml) runs it on PRs and pushes that
+change `run/`, `tests/` or the config files, and fails below **99.5%** of lines
+(`COVERAGE_MINIMUM` there), without rounding.
+
+The tests run whole scripts where they can. What reaches the network, the kernel or a
+service (`curl`, `iptables`, `wg-quick`, `sleep` and so on) is a stub that logs how it was
+called; [helper.bash](tests/helper.bash) has them and the checks. So the tests show that
+the scripts ask for the right rules, not that the rules work, which is what the VPN start
+and leak tests on the built image are for.
+
+The badge in the README is a **manually updated** number, the total coverage.sh prints as a
+whole percent. Refresh it in the same commit as a change that moves it. It counts `run/`
+only: the scripts in `build/` run in every image build, and those in `.github/` in CI.
+
+To run one file, or one test by its name:
+
+```bash
+docker build --file tests/Dockerfile --tag arch-qbittorrentvpn:tests .
+docker run --rm --env TMPDIR=/var/tmp arch-qbittorrentvpn:tests bats tests/firewall.bats --filter lax
+```
 
 ## Security scans
 

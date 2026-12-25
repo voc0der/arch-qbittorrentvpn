@@ -1,0 +1,32 @@
+name: Tests
+
+# Unit tests for the scripts in run/, which are what the container runs, and how many of
+# their lines the tests cover. Fails if a test does, or below the minimum coverage. How the
+# image behaves with real networking is tested by publish-ghcr.yml instead.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['run/**', 'tests/**', 'build/*.conf', 'config/**', '.github/workflows/tests.yml']
+  push:
+    branches: [main]
+    paths: ['run/**', 'tests/**', 'build/*.conf', 'config/**', '.github/workflows/tests.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Percent of lines, not rounded. Raise it as coverage rises; see CONTRIBUTING.md.
+      - name: Test
+        env:
+          COVERAGE_MINIMUM: '99.5'
+        run: tests/coverage.sh "$COVERAGE_MINIMUM"
