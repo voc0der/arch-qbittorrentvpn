@@ -15,7 +15,8 @@
 #   also when it connects from a listed port, as a reply to the container would come from.
 #   The forwarded port isn't open there.
 # - From inside: a connection made from a VPN_INPUT port, as an app's reply would be,
-#   doesn't get out past the tunnel, to the internet or to anything else.
+#   doesn't get out past the tunnel, to the internet or to anything else. Nor does ping,
+#   which works through the tunnel.
 # - With a provider that doesn't say which port it forwards, a peer can reach any port but
 #   the WebUI's and those in VPN_INPUT.
 #
@@ -228,6 +229,18 @@ expect_tcp open "to the VPN_OUTPUT port on the listed neighbour" vpn "$vpn_ip" 0
 expect silent "to another port on it" vpn "$vpn_ip" 0 "$listed_ip" "$unlisted_port"
 expect silent "from the VPN_INPUT port, to another port on it" vpn "$vpn_ip" "$input" "$listed_ip" "$unlisted_port"
 expect silent "from the VPN_INPUT_PORTS port, to a neighbour that isn't listed" vpn "$vpn_ip" "$input_any" "$unlisted_ip" "$unlisted_port"
+# pings FROM ADDRESS [OPTION...]
+pings() {
+  docker exec "${prefix}-$1" ping -c 1 -W 3 "${@:3}" "$2" > /dev/null 2>&1
+}
+if pings vpn "$peer"; then result true "ping to the peer, through the tunnel"; else result false "ping to the peer, through the tunnel"; fi
+if ! pings listed "$unlisted_ip"; then
+  result false "control: the neighbours can ping each other"
+elif pings vpn "$unlisted_ip"; then
+  result false "ping to a neighbour is blocked"
+else
+  result true "ping to a neighbour is blocked"
+fi
 # These two mean something only where a container without a kill switch gets there
 reachable() {
   [[ "$(docker exec "${prefix}-unlisted" python3 -c "$python" knock tcp 0.0.0.0 0 "$1" "$2")" == open ]]

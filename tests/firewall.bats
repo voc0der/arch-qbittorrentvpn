@@ -65,12 +65,10 @@ firewall() {
 	exits 0
 	[[ "$(grep '^-A' "$STATE/iptables/iptables-filter" | sort)" == "$(sort <<-'RULES'
 		-A INPUT -i eth0 -s 203.0.113.5 -j ACCEPT
-		-A INPUT -p icmp --icmp-type echo-reply -j ACCEPT
 		-A INPUT -i lo -j ACCEPT
 		-A INPUT -i wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 		-A INPUT -i wg0 -j VPN_PORT
 		-A OUTPUT -o eth0 -d 203.0.113.5 -j ACCEPT
-		-A OUTPUT -p icmp --icmp-type echo-request -j ACCEPT
 		-A OUTPUT -o lo -j ACCEPT
 		-A OUTPUT -o wg0 -j ACCEPT
 	RULES

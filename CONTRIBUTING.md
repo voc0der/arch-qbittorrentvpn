@@ -55,8 +55,8 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   ```
 
   The first start the image with the VPN on and a WireGuard server that never answers, then
-  check that it starts with the kill switch's DROP policies, that HTTP and DNS can't reach
-  the internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
+  check that it starts with the kill switch's DROP policies, that HTTP, ping and DNS can't
+  reach the internet past the tunnel, and that `VPN_INPUT`, `VPN_OUTPUT` and `DOCKER_NETWORK` allow
   just what they list, both to the docker host standing in for a LAN host and to two
   neighbours on the container's own docker network, and that `KILLSWITCH_SETTING` is strict
   when it isn't set while `lax` lets that network through and nothing more. Each check that

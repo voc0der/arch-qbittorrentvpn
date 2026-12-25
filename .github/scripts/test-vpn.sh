@@ -9,7 +9,7 @@
 # - Start: the container comes up with the VPN on, with DROP policies, and stays up. A
 #   VPN_INPUT address on a docker network starts with DOCKER_NETWORK and stops without it,
 #   as does an address outside LAN_NETWORK.
-# - Leaks: from inside, the internet can't be reached over HTTP or DNS, neither by the
+# - Leaks: from inside, the internet can't be reached over HTTP, ping or DNS, neither by the
 #   tunnel's route nor straight out of eth0. The same requests from a container with the
 #   VPN off must succeed, or the runner has no internet and the blocks prove nothing.
 # - VPN_INPUT and VPN_OUTPUT: the docker host stands in for a LAN host, LAN_NETWORK being
@@ -264,6 +264,17 @@ expect_blocked "no HTTP to the internet by the tunnel's route" \
   docker exec "$main" "${curl_args[@]}" http://1.1.1.1/
 expect_blocked "no HTTP to the internet straight out of eth0" \
   docker exec "$main" "${curl_args[@]}" --interface eth0 http://1.1.1.1/
+
+if docker run --rm --entrypoint ping "$image" -c 1 -W 5 1.1.1.1 > /dev/null 2>&1; then
+  pass "control: with the VPN off, ping to 1.1.1.1 works"
+  expect_blocked "no ping to the internet by the tunnel's route" \
+    docker exec "$main" ping -c 1 -W 5 1.1.1.1
+  expect_blocked "no ping to the internet straight out of eth0" \
+    docker exec "$main" ping -c 1 -W 5 -I eth0 1.1.1.1
+else
+  echo "::warning::This network blocks ping to 1.1.1.1 even with the VPN off, so the ping leak tests are skipped"
+  results+=("| skip | ping leak tests: this network blocks ping to 1.1.1.1 by itself |")
+fi
 
 if docker run --rm --entrypoint drill "$image" @1.1.1.1 example.com > /dev/null 2>&1; then
   pass "control: with the VPN off, DNS to 1.1.1.1 works"
