@@ -127,9 +127,10 @@ Endpoint = nl.example.com:51820" ]]
 
 @test "USERSPACE_WIREGUARD=yes uses boringtun" {
 	write_config
-	stub wg-quick 'echo "using $WG_QUICK_USERSPACE_IMPLEMENTATION"; touch "$STATE/wg-up"'
+	stub wg-quick 'echo "using $WG_QUICK_USERSPACE_IMPLEMENTATION, sudo $WG_SUDO"; touch "$STATE/wg-up"'
 	start USERSPACE_WIREGUARD=yes DEBUG=true
-	has 'using boringtun-cli'
+	# it stops on any WG_SUDO but true or false
+	has 'using boringtun-cli, sudo true'
 	rm "$STATE/wg-up"
 	stub wg-quick 'exit 1'
 	start USERSPACE_WIREGUARD=yes
