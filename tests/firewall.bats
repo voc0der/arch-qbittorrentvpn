@@ -69,10 +69,13 @@ firewall() {
 		-A INPUT -i wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 		-A INPUT -i wg0 -j VPN_PORT
 		-A OUTPUT -o eth0 -d 203.0.113.5 -j ACCEPT
+		-A OUTPUT -d 127.0.0.11/32 -j DROP
 		-A OUTPUT -o lo -j ACCEPT
 		-A OUTPUT -o wg0 -j ACCEPT
 	RULES
 	)" ]]
+	# docker's resolver is closed before the rest of the loopback is opened
+	[[ "$(grep -A 1 -xF -e '-A OUTPUT -d 127.0.0.11/32 -j DROP' "$STATE/iptables/iptables-filter" | tail -n 1)" == '-A OUTPUT -o lo -j ACCEPT' ]]
 	called 'ip route add 192.168.1.0/24 via 172.17.0.1 dev eth0'
 	not_called 'ip rule add'
 	# the watchdog, which isn't root, reads the policies from here

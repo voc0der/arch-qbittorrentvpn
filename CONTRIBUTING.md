@@ -65,7 +65,9 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
 
   The tunnel tests connect it, to a container that stands in for ProtonVPN and forwards a
   port. A peer behind that has to reach qBittorrent on the forwarded port, follow it when it
-  changes, and get no answer from the WebUI or any other port. Hosts outside the tunnel try
+  changes, and get no answer from the WebUI or any other port. Nor may it get through the
+  container to the docker host, the LAN or the docker network. DNS has to go through the
+  tunnel, for an app sharing the container's network too. Hosts outside the tunnel try
   every kind of port too, also from the `VPN_INPUT` and `VPN_OUTPUT` ports themselves, where
   a new connection could pass for a reply, and so does the container on its way out. PIA's
   API isn't part of this, so test a change to how it connects against PIA too. On an Ubuntu

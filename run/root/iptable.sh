@@ -269,6 +269,10 @@ if [[ "${iptable_mangle_exit_code}" == 0 ]]; then
 
 fi
 
+# docker's own resolver is on the loopback adapter, and asks the docker host's name servers,
+# outside the tunnel. iptable-init.sh was the last to need it
+iptables -A OUTPUT -d 127.0.0.11/32 -j DROP
+
 # accept output from local loopback adapter
 iptables -A OUTPUT -o lo -j ACCEPT
 

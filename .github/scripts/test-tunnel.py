@@ -9,6 +9,7 @@ knock PROTOCOL SOURCE SOURCE_PORT ADDRESS PORT
                 connects and prints what came back: open (an answer), refused (none
                 listening, but nothing stopped it), or silent (dropped). SOURCE_PORT 0 is
                 any
+lookup NAME     prints the address the system's resolver has for a name, or none
 """
 import socket
 import struct
@@ -48,10 +49,13 @@ def tcp(address, port, answer):
 def udp(address, port, answer):
     sock = bound(socket.SOCK_DGRAM, address, port)
     while True:
-        data, client = sock.recvfrom(4096)
-        reply = answer(data)
-        if reply:
-            sock.sendto(reply, client)
+        # an answer the firewall won't send must not end this: every later attempt would
+        # look dropped
+        try:
+            data, client = sock.recvfrom(4096)
+            sock.sendto(answer(data), client)
+        except OSError as error:
+            print(f"udp {port}: {error}", flush=True)
 
 
 def web(client):
@@ -96,6 +100,12 @@ def main():
     command, *args = sys.argv[1:]
     if command == "knock":
         print(knock(*args))
+        return
+    if command == "lookup":
+        try:
+            print(socket.gethostbyname(args[0]))
+        except OSError:
+            print("none")
         return
     if command == "serve":
         jobs = [(tcp, "0.0.0.0", int(port), web) for port in args]
