@@ -349,6 +349,14 @@ jobs:
           IMAGE: ${{ env.APP_NAME }}:test
         run: .github/scripts/test-tunnel.sh "$IMAGE"
 
+      # The same with stand-ins for PIA, from logging in to the forwarded port, and what the
+      # other two don't get to: the first seconds of a start, a tunnel that goes down in use,
+      # a restart, IPv6, boringtun. See .github/scripts/test-pia.sh.
+      - name: PIA tests
+        env:
+          IMAGE: ${{ env.APP_NAME }}:test
+        run: .github/scripts/test-pia.sh "$IMAGE"
+
       # The qbittorrent-nox version becomes the image label the check job compares.
       - name: Record package versions
         id: versions

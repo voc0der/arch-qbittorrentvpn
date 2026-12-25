@@ -45,13 +45,14 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   the image runs this check, and a second one with `ENABLE_QBITTORRENT=no`, on both
   architectures (see [publish-ghcr.yml](.github/workflows/publish-ghcr.yml)).
 
-- Run the VPN start and leak tests, and the tunnel tests, against the build when the VPN
-  scripts, the firewall or anything they use changes. A PR that changes the image runs them
-  too, on both architectures:
+- Run the VPN start and leak tests, the tunnel tests and the PIA tests against the build when
+  the VPN scripts, the firewall or anything they use changes. A PR that changes the image runs
+  them too, on both architectures:
 
   ```bash
   .github/scripts/test-vpn.sh arch-qbittorrentvpn:dev
   .github/scripts/test-tunnel.sh arch-qbittorrentvpn:dev
+  .github/scripts/test-pia.sh arch-qbittorrentvpn:dev
   ```
 
   The first start the image with the VPN on and a WireGuard server that never answers, then
@@ -69,10 +70,19 @@ are `fix/deps-<update>`, and its commits and PR titles `fix(deps): <update>`.
   container to the docker host, the LAN or the docker network. DNS has to go through the
   tunnel, for an app sharing the container's network too. Hosts outside the tunnel try
   every kind of port too, also from the `VPN_INPUT` and `VPN_OUTPUT` ports themselves, where
-  a new connection could pass for a reply, and so does the container on its way out. PIA's
-  API isn't part of this, so test a change to how it connects against PIA too. On an Ubuntu
-  docker host with an AppArmor profile for `wg-quick` in `/etc/apparmor.d`, the tunnel can't
-  come up until it is unloaded, as publish-ghcr.yml does.
+  a new connection could pass for a reply, and so does the container on its way out.
+
+  The PIA tests log in to stand-ins for PIA's sites and regions, connect and get a port
+  forwarded, then put the container through what happens to it in use: an app sharing its
+  network that starts right after it, a tunnel that goes down under traffic, a region that
+  can't be looked up, a login site without a valid certificate, a port qBittorrent refuses, a
+  restart, IPv6, and a host without the kernel's WireGuard. The stand-ins answer as PIA's API
+  does today, so a change to how the image uses that API needs a try against PIA itself too.
+
+  On an Ubuntu docker host with an AppArmor profile for `wg-quick` in `/etc/apparmor.d`, no
+  tunnel can come up until it is unloaded, as publish-ghcr.yml does. The tunnel tests and the
+  PIA tests share [tunnel-lib.sh](.github/scripts/tunnel-lib.sh) and
+  [test-tunnel.py](.github/scripts/test-tunnel.py), which plays the other ends.
 
 - Run zizmor when a workflow changes (see [zizmor](#zizmor)).
 
@@ -117,8 +127,9 @@ list in [renovate.yml](.github/workflows/renovate.yml).
 | Container Scan | Known vulnerabilities that have a fix, in the published `latest` image for amd64 and arm64 (Grype) | Daily |
 
 PRs that change the image also run **publish ghcr image**, which builds it on both
-architectures, smoke-tests it and runs the VPN start and leak tests and the tunnel tests,
-without publishing anything. Pushes to `main` run the same before they publish.
+architectures, smoke-tests it and runs the VPN start and leak tests, the tunnel tests and the
+PIA tests, without publishing anything. Pushes to `main` run the same before they publish, and
+the unit tests and ShellCheck with it.
 
 ### Gitleaks
 
