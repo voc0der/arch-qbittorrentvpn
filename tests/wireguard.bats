@@ -93,6 +93,9 @@ Endpoint = nl.example.com:51820" ]]
 	has "'$config' does not exist"
 	has 'Successfully brought Wireguard interface'
 	called 'curl --silent --get --insecure --connect-timeout 10 --max-time 30 --data-urlencode pt=secret-token --data-urlencode pubkey=public-of-private-key https://nl.example.com:1337/addKey'
+	# its servers have certificates of PIA's own. The site that takes the login doesn't
+	called 'curl --silent --max-time 15 --request POST --form-string username=p1234567 --form-string password=hunter2 https://www.privateinternetaccess.com/api/client/v2/token'
+	not grep -E -e '--insecure.*(privateinternetaccess|piaproxy|piaservers)' "$CALLS"
 	grep -qx 'Address = 10.8.0.2' "$config"
 	grep -qx 'PrivateKey = private-key' "$config"
 	grep -qx 'PublicKey = server-key' "$config"
@@ -117,6 +120,8 @@ Endpoint = nl.example.com:51820" ]]
 	start VPN_PROV=pia SLEEP_LIMIT=13
 	has 'Failed to generate PIA token'
 	called gtoken/generateToken 24
+	called '-u p1234567:hunter2 https://piaproxy.net/gtoken/generateToken' 12
+	not_called --insecure
 	not_called wg-quick
 }
 

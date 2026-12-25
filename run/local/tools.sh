@@ -752,7 +752,7 @@ function pia_port_forward_check() {
 	echo "[info] Checking endpoint '${VPN_REMOTE_SERVER}' is port forward enabled..."
 
 	# run curl to grab api result
-	jq_query_result=$(curl --silent --insecure "${PIA_VPNINFO_API}")
+	jq_query_result=$(curl --silent "${PIA_VPNINFO_API}")
 
 	if [[ -z "${jq_query_result}" ]]; then
 		echo "[warn] PIA endpoint API '${PIA_VPNINFO_API}' currently down, skipping endpoint port forward check"
@@ -791,7 +791,7 @@ function pia_port_forward_list() {
 	local jq_query_result
 
 	# run curl to grab api result
-	jq_query_result=$(curl --silent --insecure "${PIA_VPNINFO_API}")
+	jq_query_result=$(curl --silent "${PIA_VPNINFO_API}")
 
 	# run jq query to get endpoint name (dns) only, use xargs to turn into single line string
 	jq_query_details=$(echo "${jq_query_result}" | jq -r "${JQ_QUERY_PORT_FORWARD_ENABLED}" 2> /dev/null | xargs)
@@ -824,12 +824,13 @@ function pia_generate_token() {
 		fi
 
 		# get token json response, this is required for wireguard connection
+		# note no --insecure here: these take the login, outside the tunnel
 		for pia_generate_token_url in "${pia_generate_token_url_array[@]}"; do
 
 			if [[ "${pia_generate_token_url}" == *"/api/client/v2/token" ]]; then
-				token_json_response=$(curl --silent --insecure --max-time 15 --request POST --form-string "username=${VPN_USER}" --form-string "password=${VPN_PASS}" "${pia_generate_token_url}")
+				token_json_response=$(curl --silent --max-time 15 --request POST --form-string "username=${VPN_USER}" --form-string "password=${VPN_PASS}" "${pia_generate_token_url}")
 			else
-				token_json_response=$(curl --silent --insecure --max-time 15 -u "${VPN_USER}:${VPN_PASS}" "${pia_generate_token_url}")
+				token_json_response=$(curl --silent --max-time 15 -u "${VPN_USER}:${VPN_PASS}" "${pia_generate_token_url}")
 			fi
 
 			PIA_GENERATE_TOKEN=$(echo "${token_json_response}" | jq -r '.token // empty' 2>/dev/null)
